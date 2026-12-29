@@ -9,6 +9,7 @@ node_modules/
 web/out/
 sdk/typescript/dist/
 *.egg-info/
+build/
 # runtime state: database, audit key, trained model, demo credentials
 .agentguard/
 *.db
