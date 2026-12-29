@@ -177,13 +177,18 @@ head ac597db66da90e74ddf1a97e0e100ba879493e5db53bda4585b86a6b71072e21
 
 ## Tests and measurements
 
-All numbers are from an Apple M5 with 16 GB, macOS 26.6 and Python 3.12.16. Other heavy work was running on the machine at the time.
+All numbers are from an Apple M5 with 16 GB, macOS 26.6 and Python 3.12.16.
 
 ```sh
 .venv/bin/pip install -r requirements-dev.txt
 (cd sdk/typescript && npm ci)
 .venv/bin/pytest -n 2
 ```
+
+371 tests passed in 60 seconds, none skipped, in a clean clone. Most talk to a real gateway process over HTTP. They include the JARVIS scenario end to end,
+the bypass catalogue, both SDKs (the 9 TypeScript tests run as one of the 371), the proxy with a real small MCP server, and stopping, restarting, backing up and
+running from the backup. `ruff`, `mypy` and `tsc --noEmit` are clean. The dashboard has no automated tests in the repository; I checked approving, rejecting, live
+arrival, a request closed by someone else and the viewer role with a browser script.
 
 
 **Bypass catalogue** (`python -m eval.bypass`, default policy): 65 attempts, 53 stopped, 12 got through. I wrote the catalogue alongside the
@@ -207,18 +212,18 @@ At the level the default policy uses, most attacks are missed: recall is 12% to 
 The high recall on the agentic set flatters the model, because that set is synthetic and its training and test rows share templates. The
 self-written set is never trained on, but its first results led to adding more harmless training text, so it is not fully blind.
 
-**Decision latency** over HTTP, including the durable write (`python -m eval.latency 1000`), at a load average of about 25 on 10 cores:
+**Decision latency** over HTTP, including the durable write (`python -m eval.latency 1000`), at a load average of 8 on 10 cores:
 
 | Case | p50 ms | p95 ms | p99 ms | Gateway CPU ms | Requests/s |
 |---|---|---|---|---|---|
-| `/healthz`, the HTTP floor | 1.76 | 2.96 | 4.61 | 1.12 | 507 |
-| Read one path | 6.83 | 12.67 | 24.44 | 5.42 | 130 |
-| Email, 1 KB body | 6.00 | 10.59 | 13.29 | 4.54 | 167 |
-| Email, 20 KB body (250 requests) | 30.30 | 38.91 | 44.04 | 30.20 | 32 |
-| Email, 1 KB body, 8 clients | 21.07 | 31.33 | 36.59 | 3.41 | 364 |
+| `/healthz`, the HTTP floor | 0.47 | 0.55 | 0.64 | 0.23 | 2084 |
+| Read one path | 1.41 | 1.63 | 2.03 | 1.03 | 689 |
+| Email, 1 KB body | 2.93 | 3.76 | 4.65 | 2.59 | 327 |
+| Email, 20 KB body (250 requests) | 33.19 | 40.59 | 52.75 | 32.80 | 30 |
+| Email, 1 KB body, 8 clients | 25.70 | 36.11 | 47.62 | 4.26 | 296 |
 
-Two earlier runs under heavier load (averages from 27 to 69) were much slower: the 1 KB email had a p50 of 10 to 16 ms, and the 20 KB email 107 to 358 ms. Scanning cost
-grows with the length of the text.
+Scanning cost grows with the length of the text, and because it is Python in one process, eight clients get no more throughput than one. On a busy machine it is
+much slower: with load averages between 27 and 69, the 1 KB email had a p50 of 10 to 16 ms and the 20 KB email 107 to 358 ms.
 
 ## Project layout
 

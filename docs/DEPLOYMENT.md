@@ -5,7 +5,8 @@ external security review; read [Before real use](#before-real-use) first.
 
 What has been run: the local steps, backup, restore and restart are covered by automated tests.
 **The Dockerfile and docker-compose.yml have not been built or tested**, because Docker was not available on
-the development machine. The proxy configurations below are untested examples.
+the development machine. As a partial check, the same files, lock file and commands were run outside a container with the
+application folder read-only: start, health check, stop and restart worked. The proxy configurations below are untested examples.
 
 ## Local run
 
