@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
@@ -45,6 +46,8 @@ def _check_domain_pattern(pattern: str) -> str:
 class StringArg(_Constraint):
     type: Literal["string"]
     max_length: int = Field(default=20_000, ge=0, le=512 * 1024)
+    # Off by default: a newline in a "subject" or "name" is how headers are injected.
+    multiline: bool = False
     pattern: str | None = Field(default=None, max_length=300)
 
     @field_validator("pattern")
@@ -203,6 +206,8 @@ def _check(name: str, value: Any, c: Any, out: ArgCheck) -> Any:
             bad(f"'{name}' must be a string")
         elif len(value) > c.max_length:
             bad(f"'{name}' is longer than {c.max_length} characters")
+        elif not c.multiline and any(unicodedata.category(ch) in {"Cc", "Zl", "Zp"} for ch in value):
+            bad(f"'{name}' must be a single line without control characters")
         elif c.pattern is not None and not re.fullmatch(c.pattern, value):
             bad(f"'{name}' does not match the required pattern")
         return value

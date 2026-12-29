@@ -164,17 +164,22 @@ def scan_text(text: str, _depth: int = 0) -> list[Span]:
                 start, end = index[start], index[end - 1] + 1
             spans.append(Span(start, end, detector.type, detector.severity))
     if _depth < MAX_DECODE_DEPTH:
+        seen = {(s.start, s.end, s.type) for s in spans}
         for segment in decode_segments(text):
             for inner in scan_text(segment.text, _depth + 1):
+                start, end = segment.locate(inner.start, inner.end)
+                if (start, end, inner.type) in seen:
+                    continue  # this layer only re-read text that was already visible
                 via = segment.via if inner.via == "plain" else f"{segment.via}>{inner.via}"
-                spans.append(Span(segment.start, segment.end, inner.type, inner.severity, via))
-    # A percent/entity layer re-reads text that was already visible; keep the
-    # precise plain span when both report the same type.
-    plain = {s.type for s in spans if s.via == "plain"}
-    kept = [
-        s for s in spans if s.via == "plain" or s.type not in plain or "base64" in s.via or "hex" in s.via
-    ]
-    return sorted(kept, key=lambda s: (s.start, s.end))
+                spans.append(Span(start, end, inner.type, inner.severity, via))
+    else:
+        # Out of depth: say so instead of passing it as clean.
+        spans += [
+            Span(s.start, s.end, "nested_encoding", "medium", s.via)
+            for s in decode_segments(text)
+            if s.via in ("base64", "hex")
+        ]
+    return sorted(spans, key=lambda s: (s.start, s.end))
 
 
 def find_label(text: str, _depth: int = 0) -> str | None:
@@ -272,7 +277,7 @@ def leaves(value: Any, path: str = "") -> Iterable[tuple[str, str]]:
     elif isinstance(value, dict):
         for key, child in value.items():
             here = f"{path}.{key}" if path else key
-            if len(key) > 24:  # long keys can carry data too
+            if len(key) >= 10:  # keys can carry data too
                 yield f"{here}(key)", key
             yield from leaves(child, here)
     elif isinstance(value, list):
@@ -314,6 +319,8 @@ def scan_tree(value: Any, ignore_email_in: frozenset[str] = frozenset()) -> Repo
                 {"field": path, "type": span.type, "severity": span.severity, "via": span.via, "count": 0},
             )
             entry["count"] += 1
+            if span.type == "nested_encoding":
+                marks.add("deep_encoding")
             if span.via != "plain":
                 marks.add("encoded_" + span.via.split(">")[-1])
         found = find_label(text)

@@ -15,6 +15,7 @@ import ipaddress
 import posixpath
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
 
@@ -121,15 +122,33 @@ def obfuscation_marks(text: str) -> set[str]:
 
 @dataclass(frozen=True)
 class Decoded:
+    """Text recovered from original[start:end].
+
+    For escapes mixed into normal text (percent, HTML, \\u) the whole string is
+    decoded and `index` maps each decoded character to its original [start, end).
+    """
+
     start: int
     end: int
     via: str
     text: str
+    index: list[tuple[int, int]] | None = None
+
+    def locate(self, start: int, end: int) -> tuple[int, int]:
+        """Original offsets of decoded[start:end]."""
+        if self.index is None:
+            return self.start, self.end
+        return self.index[start][0], self.index[end - 1][1]
 
 
 _BASE64 = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{16,}(?:\r?\n[A-Za-z0-9+/_-]{16,})*={0,2}")
-_HEX = re.compile(r"(?<![0-9A-Fa-f])(?:(?:\\x|0x)?[0-9A-Fa-f]{2}[ :,]?){8,}(?![0-9A-Fa-f])")
-_PERCENT = re.compile(r"\S*%[0-9A-Fa-f]{2}\S*")
+_HEX = re.compile(
+    r"(?:\\x[0-9A-Fa-f]{2}){6,}"
+    r"|(?:0x[0-9A-Fa-f]{2}[ ,]{0,2}){6,}"
+    r"|(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){8,}(?![0-9A-Za-z])"
+    r"|(?<![0-9A-Za-z])(?:[0-9A-Fa-f]{2}[ :,-]){7,}[0-9A-Fa-f]{2}(?![0-9A-Za-z])"
+)
+_PERCENT = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
 _ENTITY = re.compile(r"&(?:#\d{1,7}|#[xX][0-9A-Fa-f]{1,6}|[a-zA-Z]{2,10});")
 _UNICODE_ESCAPE = re.compile(r"\\u[0-9A-Fa-f]{4}")
 
@@ -143,6 +162,36 @@ def _printable(raw: bytes) -> str | None:
         return None
     good = sum(1 for c in text if c.isprintable() or c in "\r\n\t")
     return text if good / len(text) >= 0.95 else None
+
+
+def _unescape(text: str, pattern: re.Pattern[str], via: str, decode: Callable[[str], str]) -> Decoded | None:
+    out: list[str] = []
+    index: list[tuple[int, int]] = []
+    cursor = 0
+    changed = False
+    for match in pattern.finditer(text):
+        plain = decode(match.group())
+        if plain == match.group():
+            continue
+        changed = True
+        for i in range(cursor, match.start()):
+            out.append(text[i])
+            index.append((i, i + 1))
+        for char in plain:
+            out.append(char)
+            index.append(match.span())
+        cursor = match.end()
+    if not changed:
+        return None
+    for i in range(cursor, len(text)):
+        out.append(text[i])
+        index.append((i, i + 1))
+    return Decoded(0, len(text), via, "".join(out), index)
+
+
+def _decode_escape(escape: str) -> str:
+    code = int(escape[2:], 16)
+    return escape if 0xD800 <= code <= 0xDFFF else chr(code)
 
 
 def decode_segments(text: str) -> list[Decoded]:
@@ -160,23 +209,18 @@ def decode_segments(text: str) -> list[Decoded]:
         if plain:
             found.append(Decoded(match.start(), match.end(), "base64", plain))
     for match in _HEX.finditer(text):
-        blob = re.sub(r"\\x|0x|[ :,]", "", match.group())
-        if len(blob) % 2:
-            continue
-        plain = _printable(bytes.fromhex(blob))
+        plain = _printable(bytes.fromhex(re.sub(r"\\x|0x|[ :,-]", "", match.group())))
         if plain:
             found.append(Decoded(match.start(), match.end(), "hex", plain))
-    if "%" in text:
-        for match in _PERCENT.finditer(text):
-            plain = unquote(match.group())
-            if plain != match.group():
-                found.append(Decoded(match.start(), match.end(), "percent", plain))
-    if "&" in text and _ENTITY.search(text):
-        found.append(Decoded(0, len(text), "html_entity", html.unescape(text)))
-    if _UNICODE_ESCAPE.search(text):
-        plain = _UNICODE_ESCAPE.sub(lambda m: chr(int(m.group()[2:], 16)), text)
-        if not any(0xD800 <= ord(c) <= 0xDFFF for c in plain):
-            found.append(Decoded(0, len(text), "unicode_escape", plain))
+    for mark, pattern, via, decode in (
+        ("%", _PERCENT, "percent", unquote),
+        ("&", _ENTITY, "html_entity", html.unescape),
+        ("\\u", _UNICODE_ESCAPE, "unicode_escape", _decode_escape),
+    ):
+        if mark in text:
+            decoded = _unescape(text, pattern, via, decode)
+            if decoded:
+                found.append(decoded)
     return found
 
 

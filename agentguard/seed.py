@@ -23,7 +23,7 @@ DEMO_GRANTS: list[dict[str, Any]] = [
         "args": {
             "to": {"type": "email", "allowed_domains": ["*"], "max_items": 5},
             "subject": {"type": "string", "max_length": 200},
-            "body": {"type": "string", "max_length": 50_000},
+            "body": {"type": "string", "max_length": 50_000, "multiline": True},
             "attachments": {"type": "path", "allowed_paths": ["/docs"], "required": False, "max_items": 10},
         },
         "rate_per_minute": 60,

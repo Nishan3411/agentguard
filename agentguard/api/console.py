@@ -34,28 +34,36 @@ class Body(BaseModel):
 # --- sign in -------------------------------------------------------------------
 
 
+LIMITS = {"user": 5, "addr": 20}
+
+
 class Throttle:
-    """Five failures for a name or an address: wait 30 seconds."""
+    """Slows password guessing: 5 failures for one name, or 20 from one address,
+    within 30 seconds. The address limit is higher because people share one."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._failures: dict[str, list[float]] = {}
+        self._failures: dict[tuple[str, str], list[float]] = {}
 
-    def check(self, *keys: str) -> None:
+    def check(self, user: str, addr: str) -> None:
         now = time.monotonic()
         with self._lock:
-            for key in keys:
+            for key in (("user", user), ("addr", addr)):
                 recent = [t for t in self._failures.get(key, []) if now - t < 30]
-                self._failures[key] = recent
-                if len(recent) >= 5:
+                if recent:
+                    self._failures[key] = recent
+                else:
+                    self._failures.pop(key, None)
+                if len(recent) >= LIMITS[key[0]]:
                     raise GatewayError(429, "throttled", "too many attempts; wait 30 seconds")
-            if len(self._failures) > 10_000:
-                self._failures = {k: v for k, v in self._failures.items() if v}
 
-    def fail(self, *keys: str) -> None:
+    def fail(self, user: str, addr: str) -> None:
+        now = time.monotonic()
         with self._lock:
-            for key in keys:
-                self._failures.setdefault(key, []).append(time.monotonic())
+            if len(self._failures) > 10_000:
+                self._failures = {k: v for k, v in self._failures.items() if now - v[-1] < 30}
+            for key in (("user", user), ("addr", addr)):
+                self._failures.setdefault(key, []).append(now)
 
 
 class Login(Body):
@@ -67,7 +75,7 @@ class Login(Body):
 def login(body: Login, request: Request, response: Response, gw: Gw) -> dict[str, Any]:
     throttle: Throttle = request.app.state.throttle
     address = request.client.host if request.client else "unknown"
-    keys = (f"user:{body.username.casefold()}", f"addr:{address}")
+    keys = (body.username.casefold(), address)
     throttle.check(*keys)
     row = gw.db.one("SELECT * FROM users WHERE username = ? AND disabled = 0", body.username)
     if not sec.verify_password(row["password_hash"] if row else None, body.password) or row is None:

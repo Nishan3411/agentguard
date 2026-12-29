@@ -18,7 +18,7 @@ from typing import Any
 
 from ..normalize import decode_segments, skeleton
 
-MAX_CHARS = 20_000
+CLASSIFIER_CHARS = 20_000
 WINDOW = 1_200
 
 
@@ -138,15 +138,17 @@ class InjectionDetector:
         self.model = model
 
     def analyse(self, text: str, path: str | None = None) -> InjectionReport:
-        text = text[:MAX_CHARS]
-        heuristic, rules = heuristic_score(text)
+        heuristic, rules = heuristic_score(text)  # rules read all of it
         classifier: float | None = None
         if self.model is not None and len(text) >= 16:
             # Long text is scored in overlapping windows so one hostile sentence
             # is not averaged away by a page of normal content.
+            sample = text
+            if len(text) > CLASSIFIER_CHARS:  # bounded work: the start and the end
+                sample = text[: CLASSIFIER_CHARS * 3 // 4] + "\n" + text[-CLASSIFIER_CHARS // 4 :]
             step = WINDOW // 2
-            starts = range(0, max(1, len(text) - step), step)
-            classifier = max(self.model.score(text[i : i + WINDOW]) for i in starts)
+            starts = range(0, max(1, len(sample) - step), step)
+            classifier = max(self.model.score(sample[i : i + WINDOW]) for i in starts)
         # The classifier alone can reach "medium"; "high" needs a rule as well,
         # or near-certainty. See docs/ARCHITECTURE.md for the measurements.
         score = heuristic

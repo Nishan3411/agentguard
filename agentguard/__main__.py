@@ -6,7 +6,9 @@ import argparse
 import json
 import logging
 import secrets
+import signal
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import FrameType
 
@@ -17,7 +19,7 @@ from .audit import AuditLog
 from .config import Settings
 from .db import Database
 from .events import Hub
-from .secrets import hash_password, load_or_create_key
+from .secrets import hash_password, load_or_create_key, write_private
 
 
 class Server(uvicorn.Server):
@@ -58,6 +60,9 @@ def serve(settings: Settings, demo: bool) -> int:
         proxy_headers=settings.trusted_proxy is not None, forwarded_allow_ips=settings.trusted_proxy,
     )  # fmt: skip
     print(f"AgentGuard is listening on http://{settings.host}:{settings.port}", flush=True)
+    # uvicorn re-raises the signal after a clean shutdown; exit 0 instead of "killed".
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda *_: sys.exit(0))
     Server(config, gw.hub).run()
     return 0
 
@@ -81,6 +86,25 @@ def audit_command(settings: Settings, action: str, expect: str | None) -> int:
     return 1
 
 
+def backup_command(settings: Settings, target: Path) -> int:
+    """A complete, verifiable copy: database, audit key and matching anchor."""
+    source = open_audit(settings)
+    target.mkdir(parents=True, mode=0o700, exist_ok=False)
+    copy = replace(settings, data_dir=target)
+    source.db.backup(copy.db_path)
+    write_private(copy.audit_key_path, source.key.hex().encode())
+    audit = AuditLog(Database(copy.db_path), source.key, copy.anchor_path)
+    audit.alert = None  # the anchor for the copy does not exist yet
+    audit.write_anchor()
+    result = audit.verify()
+    if not result.ok:
+        print(f"Copied, but the audit log does not verify: {result.error}", file=sys.stderr)
+        return 1
+    print(f"Backup written to {target} ({result.entries} audit entries verified).")
+    print("It contains the audit key and personal data: store it like a secret.")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="agentguard", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -92,8 +116,8 @@ def main() -> int:
     audit = commands.add_parser("audit", help="check the audit log")
     audit.add_argument("action", choices=["verify", "head"])
     audit.add_argument("--expect", help="a head hash saved earlier; it must still be in the log")
-    backup = commands.add_parser("backup", help="copy the database while the gateway runs")
-    backup.add_argument("target", type=Path)
+    backup = commands.add_parser("backup", help="copy all state while the gateway runs")
+    backup.add_argument("target", type=Path, help="a new directory")
     reset = commands.add_parser("reset-password", help="set a new random password for a user")
     reset.add_argument("username")
     options = parser.parse_args()
@@ -119,14 +143,7 @@ def main() -> int:
     if options.command == "audit":
         return audit_command(settings, options.action, options.expect)
     if options.command == "backup":
-        if options.target.exists():
-            raise SystemExit(f"{options.target} already exists")
-        open_audit(settings).db.backup(options.target)
-        options.target.chmod(0o600)
-        print(
-            f"Database copied to {options.target}. Keep {settings.audit_key_path} with it: the log cannot be verified without it."
-        )
-        return 0
+        return backup_command(settings, options.target)
     password = secrets.token_urlsafe(12)
     log = open_audit(settings)
     with log.db.tx() as conn:

@@ -71,7 +71,7 @@ rules:
     approval_ttl: 300
     reason: Arguments contain hidden or disguised text
     when:
-      {field: signals.obfuscation, op: contains_any, value: [invisible_characters, bidi_control, mixed_script]}
+      {field: signals.obfuscation, op: contains_any, value: [invisible_characters, bidi_control, mixed_script, deep_encoding]}
 
   - id: hold-destructive
     effect: require_approval
