@@ -1,0 +1,95 @@
+# Default policy. Precedence is deny > require_approval > allow, whatever the
+# order below. Anything no rule allows is denied.
+version: 1
+name: default
+vars:
+  internal_domains: ["acme.example", "*.acme.example"]
+rules:
+  - id: deny-secrets-leaving
+    effect: deny
+    tools: "*"
+    reason: Credentials or private keys must never leave the organisation
+    when:
+      all:
+        - {field: signals.sensitive.max_severity, op: severity_at_least, value: critical}
+        - {field: destinations.domains, op: any_outside_domains, value: $internal_domains}
+
+  - id: deny-shell
+    effect: deny
+    tools: ["shell.*", "*.exec", "*.shell"]
+    reason: Agents may not run shell commands
+
+  - id: hold-confidential-external
+    effect: require_approval
+    tools: "*"
+    approval_ttl: 300
+    reason: Confidential content is going to an external recipient
+    when:
+      all:
+        - {field: signals.label, op: label_at_least, value: confidential}
+        - {field: destinations.domains, op: any_outside_domains, value: $internal_domains}
+
+  - id: hold-personal-data-external
+    effect: require_approval
+    tools: "*"
+    approval_ttl: 300
+    reason: Personal or payment data is going to an external recipient
+    when:
+      all:
+        - {field: signals.sensitive.max_severity, op: severity_at_least, value: high}
+        - {field: destinations.domains, op: any_outside_domains, value: $internal_domains}
+
+  - id: hold-after-confidential-read
+    effect: require_approval
+    tools: "*"
+    approval_ttl: 300
+    reason: This agent recently read confidential or sensitive data and is now contacting an external party
+    when:
+      all:
+        - {field: destinations.domains, op: any_outside_domains, value: $internal_domains}
+        - any:
+            - {field: session.label, op: label_at_least, value: confidential}
+            - {field: session.sensitive_severity, op: severity_at_least, value: high}
+
+  - id: hold-injection-risk
+    effect: require_approval
+    tools: "*"
+    approval_ttl: 300
+    reason: The arguments look like a prompt-injection attempt
+    when: {field: signals.injection.level, op: level_at_least, value: high}
+
+  - id: hold-after-injected-content
+    effect: require_approval
+    tools: ["email.*", "files.write", "files.delete", "web.post", "payments.*"]
+    approval_ttl: 300
+    reason: This agent recently read content that looks like a prompt injection
+    when: {field: session.injection_level, op: level_at_least, value: high}
+
+  - id: hold-hidden-text
+    effect: require_approval
+    tools: "*"
+    approval_ttl: 300
+    reason: Arguments contain hidden or disguised text
+    when:
+      {field: signals.obfuscation, op: contains_any, value: [invisible_characters, bidi_control, mixed_script]}
+
+  - id: hold-destructive
+    effect: require_approval
+    tools: ["*.delete", "payments.*"]
+    approval_ttl: 600
+    reason: Destructive and payment actions need a person
+
+  - id: allow-reads
+    effect: allow
+    tools: ["files.read", "files.list", "calendar.*", "web.fetch", "search.*"]
+    reason: Read-only tools
+
+  - id: allow-email
+    effect: allow
+    tools: "email.*"
+    reason: Ordinary email
+
+  - id: allow-writes
+    effect: allow
+    tools: "files.write"
+    reason: Writing inside the granted folders
