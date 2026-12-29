@@ -13,10 +13,10 @@ from tests.conftest import free_port
 ARGS = {"to": "partner@northwind.example", "subject": "s", "body": "CONFIDENTIAL plan"}
 
 
-def cli(data, *args):
+def cli(data, *args, **extra):
     import os
 
-    env = {**os.environ, "AGENTGUARD_DATA_DIR": str(data)}
+    env = {**os.environ, "AGENTGUARD_DATA_DIR": str(data), **extra}
     return subprocess.run(
         [sys.executable, "-m", "agentguard", *args], cwd=ROOT, env=env, capture_output=True, text=True
     )
@@ -128,3 +128,41 @@ def test_reset_password_cli(tmp_path, model_path):
         assert cli(data, "reset-password", "nobody").returncode != 0
     finally:
         gateway.stop()
+
+
+def test_health_command_uses_an_allowed_host_name(tmp_path, model_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "injection-model.json.gz").write_bytes(model_path.read_bytes())
+    gateway = LocalGateway(
+        data, free_port(), env={"AGENTGUARD_ALLOWED_HOSTS": "guard.example,127.0.0.1"}, demo=False
+    ).start()
+    port = str(gateway.port)
+    try:
+        good = cli(data, "health", AGENTGUARD_PORT=port, AGENTGUARD_ALLOWED_HOSTS="guard.example")
+        assert good.returncode == 0, good.stderr
+        assert '"status":"ok"' in good.stdout
+        wrong = cli(data, "health", AGENTGUARD_PORT=port, AGENTGUARD_ALLOWED_HOSTS="other.example")
+        assert wrong.returncode == 1
+    finally:
+        gateway.stop()
+    assert cli(data, "health", AGENTGUARD_PORT=port).returncode == 1
+
+
+def test_env_example_lists_every_setting_with_its_default(monkeypatch):
+    import os
+    import re
+
+    from agentguard.config import Settings
+
+    code = "".join(p.read_text() for p in (ROOT / "agentguard").glob("*.py"))
+    used = set(re.findall(r"(?:AGENTGUARD|SENTINELX)_[A-Z_]+", code))
+    lines = (ROOT / ".env.example").read_text().splitlines()
+    example = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
+    assert set(example) == used
+    for name in list(os.environ):
+        if name.startswith(("AGENTGUARD_", "SENTINELX_")):
+            monkeypatch.delenv(name)
+    for name, value in example.items():
+        monkeypatch.setenv(name, value)
+    assert Settings.from_env() == Settings()

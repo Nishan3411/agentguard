@@ -1,0 +1,31 @@
+# Not yet built or tested: Docker was not available on the development machine.
+services:
+  agentguard:
+    build: .
+    image: agentguard:0.1.0
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    # Published on this machine only. Put a TLS proxy in front to go further;
+    # see docs/DEPLOYMENT.md.
+    ports:
+      - "127.0.0.1:${AGENTGUARD_PORT:-7450}:7450"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # These describe the inside of the container, so .env must not change them.
+      AGENTGUARD_HOST: 0.0.0.0
+      AGENTGUARD_PORT: "7450"
+      AGENTGUARD_DATA_DIR: /data
+    volumes:
+      - agentguard-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  agentguard-data:

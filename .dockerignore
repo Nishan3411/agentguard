@@ -1,0 +1,13 @@
+# Only what the image needs is sent to the builder.
+*
+!LICENSE
+!requirements.lock
+!agentguard
+!policies
+!web
+**/__pycache__
+**/.DS_Store
+web/node_modules
+web/.next
+web/out
+**/.env*

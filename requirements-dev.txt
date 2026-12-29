@@ -4,5 +4,5 @@ pytest-xdist==3.8.0
 mcp==1.25.0
 ruff==0.14.10
 mypy==1.19.1
-types-PyYAML
+types-PyYAML==6.0.12.20261229
 pyarrow==22.0.0

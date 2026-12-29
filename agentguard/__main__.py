@@ -1,8 +1,9 @@
-"""Command line: serve, train, evaluate, audit, backup, reset-password."""
+"""Command line: serve, health, train, evaluate, audit, backup, reset-password."""
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import logging
 import secrets
@@ -67,6 +68,24 @@ def serve(settings: Settings, demo: bool) -> int:
     return 0
 
 
+def health_command(settings: Settings) -> int:
+    """Used by the container health check. Sends a Host the gateway accepts,
+    so it keeps working when AGENTGUARD_ALLOWED_HOSTS lists only a public name."""
+    name = next((h for h in settings.allowed_hosts if "*" not in h), "localhost")
+    address = "127.0.0.1" if settings.host in {"0.0.0.0", ""} else settings.host  # noqa: S104 (a comparison, not a bind)
+    conn = http.client.HTTPConnection(address, settings.port, timeout=4)
+    try:
+        conn.request("GET", "/healthz", headers={"Host": name})
+        response = conn.getresponse()
+        print(response.read().decode())
+        return 0 if response.status == 200 else 1
+    except OSError as exc:
+        print(f"unreachable: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+
+
 def open_audit(settings: Settings) -> AuditLog:
     if not settings.db_path.exists() or not settings.audit_key_path.exists():
         raise SystemExit(f"no AgentGuard data in {settings.data_dir}")
@@ -110,6 +129,7 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("serve", help="run the gateway and dashboard")
     run.add_argument("--demo", action="store_true", help="add a demo agent, approver and viewer")
+    commands.add_parser("health", help="ask the running gateway whether it is healthy")
     commands.add_parser("train", help="train the prompt-injection classifier")
     evaluate = commands.add_parser("evaluate", help="measure the classifier on held-out data")
     evaluate.add_argument("--json", action="store_true")
@@ -128,6 +148,8 @@ def main() -> int:
 
     if options.command == "serve":
         return serve(settings, options.demo)
+    if options.command == "health":
+        return health_command(settings)
     if options.command == "train":
         from .train import train
 
@@ -137,6 +159,8 @@ def main() -> int:
         from .train import evaluate as run_evaluation
         from .train import format_table
 
+        if not settings.model_path.is_file():
+            raise SystemExit(f"no model in {settings.data_dir}: run 'python -m agentguard train' first")
         results = run_evaluation(settings.model_path)
         print(json.dumps(results, indent=2) if options.json else format_table(results))
         return 0
