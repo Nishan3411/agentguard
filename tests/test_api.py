@@ -281,6 +281,12 @@ def test_audit_is_readable_and_verifies(admin):
     assert [i["seq"] for i in items] == sorted((i["seq"] for i in items), reverse=True)
 
 
+def test_head_works_for_pages_but_not_for_the_api(server):
+    page = httpx.head(f"{server.url}/healthz-missing-page")
+    assert page.status_code == 404 and page.content == b""
+    assert httpx.head(f"{server.url}/api/agents").status_code in (401, 404, 405)
+
+
 def test_static_files_do_not_escape_the_web_folder(server):
     for path in ("/../agentguard/app.py", "/%2e%2e/agentguard/app.py", "/..%2fagentguard%2fapp.py"):
         assert "FastAPI" not in httpx.get(server.url + path).text

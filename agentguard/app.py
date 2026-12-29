@@ -164,7 +164,7 @@ def create_app(gw: Gateway) -> FastAPI:
 
     web = gw.settings.web_dir.resolve()
 
-    @app.get("/{path:path}", include_in_schema=False)
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def static(path: str) -> Response:
         if path.startswith(("api/", "v1/")):
             return error(404, "not_found", "no such endpoint")
