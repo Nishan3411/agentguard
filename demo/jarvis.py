@@ -176,7 +176,10 @@ def main() -> int:
         gateway = None
         session = f"jarvis-{int(time.time())}"
         if options.live:
-            url, key = options.url, (options.data_dir / "demo-agent.key").read_text().strip()
+            key_file = options.data_dir / "demo-agent.key"
+            if not key_file.is_file():
+                raise SystemExit(f"{key_file} not found: start the gateway with 'serve --demo' first")
+            url, key = options.url, key_file.read_text().strip()
 
             def approver(_: str) -> None:
                 say("YOU", f"decide the next held request at {url}/approvals")

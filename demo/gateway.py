@@ -58,7 +58,7 @@ class LocalGateway:
             self.process = subprocess.Popen(
                 command, cwd=ROOT, env=env, stdout=sink, stderr=subprocess.STDOUT, text=True
             )
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 120  # the first start after installing can be slow
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 raise RuntimeError(f"gateway exited:\n{log.read_text()[offset:]}")
