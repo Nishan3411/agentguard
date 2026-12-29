@@ -1,0 +1,34 @@
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["web", "sdk/typescript"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF", "PT"]
+ignore = [
+  "E501",   # the formatter wraps code; long SQL and regular expressions stay whole
+  "S101",   # asserts narrow types and are used in tests
+  "RUF001", "RUF002", "RUF003",  # look-alike characters are the subject matter here
+  "SIM102", "SIM105", "SIM108",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "B011", "PT018", "E501"]
+"demo/*" = ["S"]
+"eval/*" = ["S"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["agentguard", "sdk/python/agentguard_sdk"]
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "sdk/python"]
+addopts = "-q"

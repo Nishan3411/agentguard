@@ -1,0 +1,8 @@
+-r requirements.txt
+pytest==9.0.2
+pytest-xdist==3.8.0
+mcp==1.25.0
+ruff==0.14.10
+mypy==1.19.1
+types-PyYAML
+pyarrow==22.0.0

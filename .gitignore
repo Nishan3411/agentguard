@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+node_modules/
+.next/
+web/out/
+sdk/typescript/dist/
+*.egg-info/
+# runtime state: database, audit key, trained model, demo credentials
+.agentguard/
+*.db
+*.db-wal
+*.db-shm
+.env
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
