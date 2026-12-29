@@ -14,6 +14,7 @@ including a gateway that cannot be reached, raises and the function does not run
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import inspect
 import json
@@ -133,6 +134,14 @@ class AgentGuard:
             raise ActionDenied(str(data.get("error", {}).get("message", f"HTTP {response.status_code}")))
         return data
 
+    def whoami(self) -> dict[str, Any]:
+        """This agent's name, status and granted tool patterns."""
+        return self._call("GET", "/v1/me")
+
+    def scan(self, text: str) -> dict[str, Any]:
+        """Prompt-injection risk of a text: {"score", "level", "rules"}."""
+        return self._call("POST", "/v1/scan", {"text": text})
+
     def check(self, tool: str, args: dict[str, Any]) -> Decision:
         """Ask for a decision without waiting or running anything."""
         data = self._call("POST", "/v1/actions", {"tool": tool, "args": args, "session": self.session})
@@ -159,30 +168,36 @@ class AgentGuard:
             )
         if status != "approved":
             raise ApprovalExpired(f"{tool} was not approved in time ({status})", decision)
-        # Spend the approval. The gateway hashes these arguments again, so an
-        # approval can only be used for the action the approver saw.
-        self._call(
-            "POST",
-            f"/v1/actions/{decision.action_id}/claim",
-            {"tool": tool, "args": args, "session": self.session},
-        )
+        self.claim(decision, tool, args)
         return decision
+
+    def claim(self, decision: Decision, tool: str, args: dict[str, Any]) -> None:
+        """Spend an approval. The gateway hashes these arguments again, so an
+        approval works once, and only for the action the approver saw."""
+        body = {"tool": tool, "args": args, "session": self.session}
+        self._call("POST", f"/v1/actions/{decision.action_id}/claim", body)
+
+    def cancel(self, decision: Decision) -> None:
+        """Withdraw a request, so that a late approval cannot be used."""
+        self._call("POST", f"/v1/actions/{decision.action_id}/cancel", {})
+
+    def poll(self, decision: Decision, wait: float) -> tuple[str, str]:
+        """(status, approver's note), waiting up to `wait` seconds for a decision."""
+        path = f"/v1/approvals/{decision.approval_id}?wait={wait:.2f}"
+        data = self._call("GET", path, timeout=wait + 10)
+        return str(data.get("status")), str(data.get("note") or "")
 
     def _wait(self, decision: Decision) -> tuple[str, str]:
         deadline = None if self.approval_timeout is None else time.monotonic() + self.approval_timeout
         while True:
             left = 20.0 if deadline is None else min(20.0, deadline - time.monotonic())
             if left <= 0:
-                try:  # withdraw it, so a late approval cannot be used
-                    self._call("POST", f"/v1/actions/{decision.action_id}/cancel", {})
-                except GuardError:
-                    pass
+                with contextlib.suppress(GuardError):
+                    self.cancel(decision)
                 return "timeout", ""
-            data = self._call(
-                "GET", f"/v1/approvals/{decision.approval_id}?wait={left:.2f}", timeout=left + 10
-            )
-            if data.get("status") != "pending":
-                return str(data.get("status")), str(data.get("note") or "")
+            status, note = self.poll(decision, left)
+            if status != "pending":
+                return status, note
 
     def report(self, decision: Decision, ok: bool, output: Any) -> dict[str, Any]:
         """Send a tool's output to be scanned; it affects this agent's later calls."""
