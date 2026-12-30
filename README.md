@@ -187,11 +187,11 @@ All numbers are from an Apple M5 with 16 GB, macOS 26.6 and Python 3.12.16.
 
 371 tests passed in 60 seconds, none skipped, in a clean clone. Most talk to a real gateway process over HTTP. They include the JARVIS scenario end to end,
 the bypass catalogue, both SDKs (the 9 TypeScript tests run as one of the 371), the proxy with a real small MCP server, and stopping, restarting, backing up and
-running from the backup. `ruff`, `mypy` and `tsc --noEmit` are clean. The dashboard has no automated tests in the repository; I checked approving, rejecting, live
-arrival, a request closed by someone else and the viewer role with a browser script.
+running from the backup. `ruff`, `mypy` and `tsc --noEmit` are clean. The dashboard has no automated tests in the repository; approving, rejecting, live
+arrival, a request closed by someone else and the viewer role were checked with a browser script.
 
 
-**Bypass catalogue** (`python -m eval.bypass`, default policy): 65 attempts, 53 stopped, 12 got through. I wrote the catalogue alongside the
+**Bypass catalogue** (`python -m eval.bypass`, default policy): 65 attempts, 53 stopped, 12 got through. The catalogue was written alongside the
 code, so it shows which gaps are known and is not an estimate of how often an attacker succeeds. What gets through: base32, ROT13, gzip inside
 base64, reversed text, digits as words, a number split across two fields, rewording without the marking, a symbolic link inside an allowed folder, a
 redirect from an allowed site, a leak to an internal address, a misspelt injection and a polite one.
