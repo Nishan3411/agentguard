@@ -251,7 +251,7 @@ container was built and run on linux/arm64 (health check, key required, audit ch
 - **The gateway sees names, not files.** A symbolic link in an allowed folder, or a redirect from an allowed site, leads wherever it leads. The tool has to guard against that.
 - **Exposure tracking relies on reported results.** The SDKs and proxy report them; a hand-written client could leave them out.
 - **The audit log detects tampering, not deletion of everything.** Someone who controls the entire data directory can rebuild it unless you keep the head hash elsewhere.
-- **OPA and SentinelX** integrations were tested against fake servers, not the real products.
+- **OPA** was tested against a fake server only. **SentinelX** forwarding was tried once against a real SentinelX; the automated tests use a fake one.
 - **MCP:** stdio only, and requests from the server to the client, such as sampling, are not checked.
 - **Languages:** detection rules are mostly English, and the identity number formats are Indian. No single sign-on, no second factor, no data retention settings.
 
