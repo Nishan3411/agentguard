@@ -240,8 +240,8 @@ tests/             the test suite; most of it talks to a real gateway process
 docs/              architecture and deployment
 ```
 
-Deployment, TLS, backup and upgrades: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Settings: [.env.example](.env.example). The Dockerfile and
-Compose file have **not been built or tested**, because Docker was not available on the development machine.
+Deployment, TLS, backup and upgrades: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Settings: [.env.example](.env.example). The
+container was built and run on linux/arm64 (health check, key required, audit chain intact after a restart), not on linux/amd64.
 
 ## Limitations
 
