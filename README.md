@@ -212,17 +212,17 @@ At the level the default policy uses, most attacks are missed: recall is 12% to 
 The high recall on the agentic set flatters the model, because that set is synthetic and its training and test rows share templates. The
 self-written set is never trained on, but its first results led to adding more harmless training text, so it is not fully blind.
 
-**Decision latency** over HTTP, including the durable write (`python -m eval.latency 1000`), at a load average of 8 on 10 cores:
+**Decision latency** over HTTP, including the durable write (`python -m eval.latency 1000`), on an Apple M5 with nothing else heavy running:
 
 | Case | p50 ms | p95 ms | p99 ms | Gateway CPU ms | Requests/s |
 |---|---|---|---|---|---|
-| `/healthz`, the HTTP floor | 0.47 | 0.55 | 0.64 | 0.23 | 2084 |
-| Read one path | 1.41 | 1.63 | 2.03 | 1.03 | 689 |
-| Email, 1 KB body | 2.93 | 3.76 | 4.65 | 2.59 | 327 |
-| Email, 20 KB body (250 requests) | 33.19 | 40.59 | 52.75 | 32.80 | 30 |
-| Email, 1 KB body, 8 clients | 25.70 | 36.11 | 47.62 | 4.26 | 296 |
+| `/healthz`, the HTTP floor | 0.44 | 0.49 | 0.54 | 0.21 | 2256 |
+| Read one path | 1.28 | 1.38 | 1.88 | 0.91 | 767 |
+| Email, 1 KB body | 2.47 | 2.59 | 3.45 | 2.08 | 399 |
+| Email, 20 KB body (250 requests) | 25.47 | 25.80 | 27.89 | 25.08 | 39 |
+| Email, 1 KB body, 8 clients | 17.82 | 20.96 | 29.60 | 2.94 | 444 |
 
-Scanning cost grows with the length of the text, and because it is Python in one process, eight clients get no more throughput than one. On a busy machine it is
+Scanning cost grows with the length of the text, and because it is Python in one process, eight clients get little more throughput than one. On a busy machine it is
 much slower: with load averages between 27 and 69, the 1 KB email had a p50 of 10 to 16 ms and the 20 KB email 107 to 358 ms.
 
 ## Project layout
