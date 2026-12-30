@@ -1,138 +1,224 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { createContext, type ReactNode, Suspense, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 import { api, useApi, useLive } from "@/lib/api";
-import type { Overview, Role, User } from "@/lib/types";
+import { GROUPS, isHere, PAGES } from "@/lib/nav";
+import type { ActionDetail, Overview, Role, User } from "@/lib/types";
+import { ActionDrawer } from "./action";
+import { Palette } from "./palette";
+import { Countdown, Dialog, Icon } from "./ui";
 
-const PAGES: { href: string; label: string; icon: string; role?: Role }[] = [
-  { href: "/", label: "Overview", icon: "M3 13h4v5H3zM9 8h4v10H9zM15 3h4v15h-4z" },
-  { href: "/approvals/", label: "Approvals", icon: "M4 3h14v16H4zM7.5 11.5l2.5 2.5 5-6" },
-  { href: "/activity/", label: "Activity", icon: "M4 5h14M4 11h14M4 17h9" },
-  { href: "/replay/", label: "Replay", icon: "M4 11a7 7 0 1 0 2.2-5.1M4 3v4h4M11 7v4l3 2" },
-  { href: "/agents/", label: "Agents", icon: "M4 8h14v10H4zM11 4v4M8 13h.01M14 13h.01" },
-  { href: "/policies/", label: "Policies", icon: "M5 3h9l4 4v12H5zM8 11h7M8 15h7" },
-  { href: "/audit/", label: "Audit log", icon: "M8 7h-1a4 4 0 0 0 0 8h2M14 7h1a4 4 0 0 1 0 8h-2M8 11h6" },
-  { href: "/users/", label: "People", icon: "M11 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM4 19c0-4 3-6 7-6s7 2 7 6", role: "admin" },
-];
 const RANK: Record<Role, number> = { viewer: 0, approver: 1, admin: 2 };
 
-const UserContext = createContext<User | null>(null);
-
-/** The signed-in person's role. The server enforces it; this only hides controls. */
-export function useCan(role: Role): boolean {
-  const user = useContext(UserContext);
-  return user !== null && RANK[user.role] >= RANK[role];
+interface Toast { id: number; text: string; undo?: () => Promise<unknown>; bad?: boolean }
+interface Shared {
+  user: User;
+  overview: Overview | null;
+  waiting: ActionDetail[];
+  open: (action: string | null) => void;
+  say: (text: string, undo?: () => Promise<unknown>) => void;
+  fail: (error: unknown) => void;
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
+  askLockdown: () => void;
 }
+export type Theme = "dark" | "light";
+const Context = createContext<Shared | null>(null);
+export function useShell(): Shared {
+  const value = useContext(Context);
+  if (!value) throw new Error("outside the shell");
+  return value;
+}
+/** The signed-in person's role. The server enforces it; this only hides controls. */
+export const useCan = (role: Role): boolean => RANK[useShell().user.role] >= RANK[role];
 
-export function Brand() {
+export function Brand({ size = 28 }: { size?: number }) {
   return (
-    <>
-      <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
-        <path d="M7 27V13a9 9 0 0 1 18 0v14" fill="none" stroke="currentColor" strokeWidth="3" />
-        <path d="M3 20h26" stroke="#e08c12" strokeWidth="4.5" />
-      </svg>
-      AgentGuard
-    </>
+    <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden="true">
+      <path d="M24.500 8.200 16 3.300 5 9.650v12.700L16 28.700l8.500-4.900" fill="none" stroke="currentColor" strokeWidth="3.400" strokeLinejoin="round" strokeLinecap="round" />
+      <path d="M14.500 16H28" stroke="var(--accent)" strokeWidth="4.600" strokeLinecap="round" />
+    </svg>
   );
 }
 
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
-  if (path.startsWith("/login")) return <>{children}</>;
-  return <SignedIn path={path}>{children}</SignedIn>;
+  return path.startsWith("/login") ? children : <SignedIn path={path}>{children}</SignedIn>;
 }
 
+const LIVE = ["action", "approval", "lockdown", "policy", "agents"];
+let count = 0;
+
 function SignedIn({ path, children }: { path: string; children: ReactNode }) {
+  const router = useRouter();
   const user = useApi<User>("/me");
-  const overview = useApi<Overview>("/overview", ["action", "approval", "lockdown", "policy"]);
+  const overview = useApi<Overview>("/overview", LIVE);
+  const pending = useApi<ActionDetail[]>("/approvals", ["approval", "action"]);
   const live = useLive();
-  const [failed, setFailed] = useState<string | null>(null);
-  const pending = overview.data?.pending ?? 0;
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [action, setAction] = useState<string | null>(null);
+  const [palette, setPalette] = useState(false);
+  const [locking, setLocking] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [tray, setTray] = useState(true);
+  const [theme, setThemeState] = useState<Theme>("dark");
+  const waiting = useMemo(() => pending.data ?? [], [pending.data]);
 
   useEffect(() => {
-    document.title = pending ? `(${pending}) AgentGuard` : "AgentGuard";
-  }, [pending]);
+    setThemeState(document.documentElement.dataset.theme === "light" ? "light" : "dark");
+    setTray(localStorage.getItem("ag-tray") !== "closed");
+    setAction(new URLSearchParams(location.search).get("action"));
+  }, []);
+  useEffect(() => {
+    const page = PAGES.find((p) => isHere(p.href, path));
+    document.title = `${waiting.length ? `(${waiting.length}) ` : ""}${page?.label ?? "Not found"} | AgentGuard`;
+    setMenu(false);
+  }, [waiting.length, path]);
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((p) => !p);
+      } else if (e.key === "/" && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) {
+        e.preventDefault();
+        setPalette(true);
+      } else if (e.key === "Escape") setMenu(false);
+    };
+    addEventListener("keydown", keys);
+    return () => removeEventListener("keydown", keys);
+  }, []);
 
-  async function signOut() {
-    await api("/logout", "POST").catch(() => undefined);
-    location.assign("/login/");
-  }
-  async function endLockdown() {
-    try {
-      await api("/lockdown", "POST", { on: false });
-      setFailed(null);
-    } catch (e) {
-      setFailed((e as Error).message);
-    }
-  }
+  const open = useCallback((id: string | null) => {
+    setAction(id);
+    const url = new URL(location.href);
+    if (id) url.searchParams.set("action", id);
+    else url.searchParams.delete("action");
+    history.replaceState(history.state, "", url);
+  }, []);
+  const push = useCallback((toast: Omit<Toast, "id">) => {
+    const id = ++count;
+    setToasts((list) => [...list.slice(-2), { ...toast, id }]);
+    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), toast.undo || toast.bad ? 9000 : 5000);
+  }, []);
+  const say = useCallback((text: string, undo?: () => Promise<unknown>) => push({ text, undo }), [push]);
+  const fail = useCallback((error: unknown) => push({ text: (error as Error).message, bad: true }), [push]);
+  const setTheme = useCallback((next: Theme) => {
+    setThemeState(next);
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("ag-theme", next);
+  }, []);
+  const askLockdown = useCallback(() => setLocking(true), []);
+  const reload = overview.reload;
+  const lock = useCallback(
+    async (on: boolean) => {
+      try {
+        await api("/lockdown", "POST", { on });
+        setLocking(false);
+        reload();
+        say(on ? "Lockdown started. Every action is refused." : "Lockdown ended. The policy applies again.");
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [reload, say, fail],
+  );
+  const shared = useMemo(
+    () => (user.data ? { user: user.data, overview: overview.data, waiting, open, say, fail, theme, setTheme, askLockdown } : null),
+    [user.data, overview.data, waiting, open, say, fail, theme, setTheme, askLockdown],
+  );
 
-  if (!user.data) {
+  if (!shared || !user.data) {
     return (
       <div className="gate" role="status">
         {user.error ? (
-          <div className="error">
+          <p className="error">
             {user.error} <button onClick={user.reload}>Try again</button>
-          </div>
+          </p>
         ) : (
-          <span className="muted">Loading</span>
+          <span className="soft">Loading</span>
         )}
       </div>
     );
   }
-  const role = user.data.role;
+  const admin = user.data.role === "admin";
+  const group = GROUPS.find((g) => g.pages.some((p) => isHere(p.href, path)));
+  const inbox = path.startsWith("/approvals");
+  const flip = () => {
+    localStorage.setItem("ag-tray", tray ? "closed" : "open");
+    setTray(!tray);
+  };
   return (
-    <UserContext value={user.data}>
+    <Context value={shared}>
       <a className="skip" href="#content">
         Skip to content
       </a>
-      <div className="shell">
-        <div className="side">
-          <Link className="brand" href="/">
+      <div className="shell" data-tray={inbox ? "none" : tray ? "open" : "closed"}>
+        <nav className="rail" aria-label="Areas">
+          <Link className="rail-brand" href="/" aria-label="AgentGuard, overview">
             <Brand />
           </Link>
-          <nav className="nav" aria-label="Main">
-            {PAGES.filter((p) => !p.role || RANK[role] >= RANK[p.role]).map((p) => {
-              const here = p.href === "/" ? path === "/" : path.startsWith(p.href.slice(0, -1));
-              return (
-                <Link key={p.href} href={p.href} aria-current={here ? "page" : undefined}>
-                  <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-                    <path d={p.icon} />
-                  </svg>
-                  {p.label}
-                  {p.label === "Approvals" && pending > 0 && (
-                    <span className="count">
-                      {pending}
-                      <span className="sr"> waiting</span>
-                    </span>
-                  )}
-                </Link>
-              );
-            })}
+          {GROUPS.map((g) => (
+            <Link key={g.name} href={g.pages[0]!.href} aria-current={g === group ? "true" : undefined}>
+              <Icon d={g.icon} size={24} />
+              <span>{g.name}</span>
+              {g.name === "Decide" && waiting.length > 0 && (
+                <b>
+                  {waiting.length}
+                  <span className="sr"> waiting</span>
+                </b>
+              )}
+            </Link>
+          ))}
+        </nav>
+        <header className="top">
+          <nav className="tabs" aria-label={group ? `${group.name} pages` : "Pages"}>
+            {group?.pages.map((p) => (
+              <Link key={p.href} href={p.href} aria-current={isHere(p.href, path) ? "page" : undefined}>
+                {p.label}
+              </Link>
+            ))}
           </nav>
-          <footer>
+          <div className="top-end">
             <span className={live ? "live" : "live off"} role="status">
               {live ? "Live" : "Reconnecting"}
             </span>
-            <span className="row" style={{ justifyContent: "space-between" }}>
-              <span>
-                {user.data.username}
-                <span style={{ color: "#a9b8ac" }}>, {role}</span>
-              </span>
-              <button className="plain" onClick={signOut}>
-                Sign out
+            <button className="find" aria-label="Search, Command K" onClick={() => setPalette(true)}>
+              <Icon d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.500 4.500" /> <span>Search</span> <kbd>⌘K</kbd>
+            </button>
+            <div className="who">
+              <button className="plain" aria-expanded={menu} aria-haspopup="true" onClick={() => setMenu(!menu)}>
+                {user.data.username} <Icon d="M6 9l6 6 6-6" size={16} />
               </button>
-            </span>
-          </footer>
-        </div>
-        <main className="main" id="content">
+              {menu && (
+                <div className="menu">
+                  <p>
+                    {user.data.username}
+                    <span className="soft">{user.data.role}</span>
+                  </p>
+                  <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Light theme" : "Dark theme"}</button>
+                  <button onClick={() => router.push("/users/")}>Team and preferences</button>
+                  {admin && !overview.data?.lockdown && <button onClick={askLockdown}>Start lockdown</button>}
+                  <button
+                    onClick={async () => {
+                      await api("/logout", "POST").catch(() => undefined);
+                      location.assign("/login/");
+                    }}
+                  >
+                    Sign out
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+        <main className="main" id="content" tabIndex={-1}>
           {overview.data?.lockdown && (
             <div className="banner" role="alert">
-              Lockdown is on. Every agent action is being denied.
-              {role === "admin" && <button onClick={endLockdown}>End lockdown</button>}
-              {failed && <span>{failed}</span>}
+              Lockdown is on. Every action of every agent is refused.
+              {admin && <button onClick={() => lock(false)}>End lockdown</button>}
             </div>
           )}
           {overview.data?.audit_alert && (
@@ -140,9 +226,68 @@ function SignedIn({ path, children }: { path: string; children: ReactNode }) {
               The audit log has been tampered with: {overview.data.audit_alert}.
             </div>
           )}
-          {children}
+          <Suspense>{children}</Suspense>
         </main>
+        {!inbox && (
+          <aside className="tray" aria-label="Waiting for a person">
+            <button className="tray-head" aria-expanded={tray} onClick={flip}>
+              <Icon d="M8 5v14M16 5v14" size={18} />
+              <b>{waiting.length}</b>
+              <span>{waiting.length === 1 ? "request waits" : "requests wait"}</span>
+            </button>
+            {tray && (
+              <div className="tray-list">
+                {waiting.slice(0, 12).map((a) => (
+                  <Link key={a.id} href={`/approvals/?id=${a.id}`}>
+                    <strong>{a.tool}</strong>
+                    <span>{a.agent}</span>
+                    <span className="wrap">{[...a.destinations.emails, ...a.destinations.domains, ...a.destinations.paths][0] ?? a.reason}</span>
+                    {a.approval && <Countdown until={a.approval.expires_at} />}
+                  </Link>
+                ))}
+                {waiting.length > 12 && <Link href="/approvals/">{waiting.length - 12} more</Link>}
+                {!waiting.length && pending.data && <p>Nothing waits for you. A request that needs a person appears here at once, on every page.</p>}
+                {pending.error && <p>{pending.error}</p>}
+              </div>
+            )}
+          </aside>
+        )}
       </div>
-    </UserContext>
+      {action && <ActionDrawer id={action} onClose={() => open(null)} />}
+      {palette && <Palette onClose={() => setPalette(false)} />}
+      {locking && (
+        <Dialog title="Start lockdown?" onClose={() => setLocking(false)}>
+          <p>Every action of every agent is refused until an administrator ends the lockdown. Approved actions that have not started are refused too.</p>
+          <div className="row end">
+            <button onClick={() => setLocking(false)}>Cancel</button>
+            <button className="danger" onClick={() => lock(true)}>
+              Start lockdown
+            </button>
+          </div>
+        </Dialog>
+      )}
+      <div className="toasts" role="status">
+        {toasts.map((t) => (
+          <div key={t.id} data-bad={t.bad ? "" : undefined}>
+            <span>{t.text}</span>
+            {t.undo && (
+              <button
+                onClick={async () => {
+                  setToasts((list) => list.filter((x) => x.id !== t.id));
+                  try {
+                    await t.undo?.();
+                    say("Undone.");
+                  } catch (e) {
+                    fail(e);
+                  }
+                }}
+              >
+                Undo
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </Context>
   );
 }

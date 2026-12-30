@@ -1,42 +1,29 @@
 "use client";
 
+import Link from "next/link";
 import { type FormEvent, useState } from "react";
 
-import { useCan } from "@/components/shell";
-import { Dialog, Load } from "@/components/ui";
+import { GrantEditor, limits } from "@/components/grant";
+import { useCan, useShell } from "@/components/shell";
+import { ActionTable } from "@/components/table";
+import { Dialog, Head, Load, Sign } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
 import { ago, dateTime, finding } from "@/lib/format";
-import type { Agent, Grant, Json } from "@/lib/types";
+import { useParam } from "@/lib/state";
+import type { ActionRow, Agent, Grant } from "@/lib/types";
 
-const NEW_GRANT = `{
-  "tool": "email.send",
-  "mode": "policy",
-  "args": {
-    "to": { "type": "email", "allowed_domains": ["*.acme.example"] },
-    "subject": { "type": "string", "max_length": 200 },
-    "body": { "type": "string", "multiline": true }
-  },
-  "rate_per_minute": 30
-}`;
-
-function describe(constraint: Record<string, Json>): string {
-  const { type, required, ...rest } = constraint;
-  const parts = Object.entries(rest)
-    .filter(([, v]) => v !== false && !(Array.isArray(v) && !v.length))
-    .map(([k, v]) => `${k.replaceAll("_", " ")} ${Array.isArray(v) ? v.join(", ") : typeof v === "object" ? "set" : String(v)}`);
-  return `${String(type)}${required === false ? ", optional" : ""}${parts.length ? `; ${parts.join("; ")}` : ""}`;
-}
-
-type Open = { kind: "new" } | { kind: "key"; name: string; key: string } | { kind: "grant"; text: string } | { kind: "rotate" } | { kind: "remove"; tool: string } | null;
+type Open = { kind: "new" } | { kind: "key"; name: string; key: string } | { kind: "grant"; grant: Grant | null } | { kind: "rotate" } | { kind: "off" } | null;
 
 export default function Agents() {
-  const agents = useApi<Agent[]>("/agents", ["agents", "approval"]);
+  const agents = useApi<Agent[]>("/agents", ["agents", "approval", "action"]);
   const admin = useCan("admin");
-  const [chosen, setChosen] = useState<string | null>(null);
+  const { say } = useShell();
+  const [chosen, setChosen] = useParam("id");
   const [open, setOpen] = useState<Open>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const agent = agents.data?.find((a) => a.id === chosen) ?? agents.data?.[0];
+  const recent = useApi<{ items: ActionRow[] }>(agent ? `/actions?limit=8&agent=${encodeURIComponent(agent.name)}` : null, ["action", "approval"]);
 
   function show(next: Open) {
     setError(null);
@@ -73,164 +60,141 @@ export default function Agents() {
       return { kind: "key", name: a.name, key: made.api_key };
     });
   };
-  const saveGrant = (a: Agent, text: string) =>
+  const setStatus = (a: Agent, status: Agent["status"]) =>
     act(async () => {
-      let spec: unknown;
-      try {
-        spec = JSON.parse(text);
-      } catch {
-        throw new Error("This is not valid JSON.");
-      }
-      await api(`/agents/${a.id}/grants`, "PUT", spec);
-      return null;
-    });
-  const setStatus = (a: Agent) =>
-    act(async () => {
-      await api(`/agents/${a.id}/status`, "POST", { status: a.status === "active" ? "disabled" : "active" });
+      await api(`/agents/${a.id}/status`, "POST", { status });
+      say(status === "active" ? `${a.name} works again.` : `${a.name} is disabled. Every request it makes is refused.`, () => api(`/agents/${a.id}/status`, "POST", { status: a.status }).then(agents.reload));
       return null;
     });
 
   return (
     <>
-      <div className="head">
-        <div>
-          <h1>Agents</h1>
-          <p>An agent can use only the tools it is granted, and only with arguments that fit the grant.</p>
-        </div>
-        {admin && (
-          <button className="primary" onClick={() => show({ kind: "new" })}>
-            Register agent
-          </button>
-        )}
-      </div>
-      {error && !open && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
+      <Head
+        title="Agents"
+        end={
+          admin && (
+            <button className="primary" onClick={() => show({ kind: "new" })}>
+              Register agent
+            </button>
+          )
+        }
+      >
+        Each agent has its own key, its own permissions and its own switch.
+      </Head>
       <Load
         from={agents}
         empty={
           <>
-            <strong>No agent is registered</strong>Register one to get its API key.
+            <strong>No agent is registered</strong>Register one to get its key.
           </>
         }
       >
         {(items) => (
           <div className="cols list">
-            <div className="sheet picker" role="group" aria-label="Agents">
+            <div className="panel flush picker" role="group" aria-label="Agents">
               {items.map((a) => (
                 <button key={a.id} aria-pressed={a.id === agent?.id} onClick={() => setChosen(a.id)}>
                   <strong>{a.name}</strong>
-                  <span className="muted small">
-                    {a.status === "disabled" ? "Disabled" : a.last_seen_at ? `Last request ${ago(a.last_seen_at)}` : "No request yet"}
-                  </span>
+                  <span className="soft">{a.status === "disabled" ? "Disabled" : a.last_seen_at ? `Asked ${ago(a.last_seen_at)}` : "No request yet"}</span>
                 </button>
               ))}
             </div>
             {agent && (
-              <article className="sheet">
-                <header>
-                  <div>
-                    <h2>{agent.name}</h2>
-                    <span className="muted small">{agent.description || "No description"}</span>
-                  </div>
-                  {admin && (
-                    <div className="row">
-                      <button onClick={() => show({ kind: "rotate" })}>Rotate key</button>
-                      <button className={agent.status === "active" ? "danger" : ""} disabled={busy} onClick={() => setStatus(agent)}>
-                        {agent.status === "active" ? "Disable agent" : "Enable agent"}
-                      </button>
+              <div className="stack" style={{ gap: "var(--gap)" }}>
+                <article className="panel">
+                  <header>
+                    <div>
+                      <h2 className="agent-name">{agent.name}</h2>
+                      <p className="soft">{agent.description || "No description"}</p>
+                    </div>
+                    {admin && (
+                      <div className="row">
+                        <button onClick={() => show({ kind: "rotate" })}>New key</button>
+                        {agent.status === "active" ? (
+                          <button className="danger" onClick={() => show({ kind: "off" })}>
+                            Disable
+                          </button>
+                        ) : (
+                          <button className="primary" disabled={busy} onClick={() => setStatus(agent, "active")}>
+                            Enable
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </header>
+                  {error && !open && (
+                    <div className="error" role="alert">
+                      {error}
                     </div>
                   )}
-                </header>
-                <dl className="fields">
-                  <div className={`field w3 ${agent.status === "disabled" ? "alert" : ""}`}>
-                    <dt>Status</dt>
-                    <dd>{agent.status === "active" ? "Active" : "Disabled, all requests denied"}</dd>
-                  </div>
-                  <div className="field w3">
-                    <dt>Tags</dt>
-                    <dd>{agent.tags.join(", ") || "none"}</dd>
-                  </div>
-                  <div className="field w6">
-                    <dt>Recent exposure</dt>
-                    <dd>
-                      {[
-                        agent.exposure.label !== "public" && `${agent.exposure.label} data`,
-                        ...agent.exposure.sensitive_types.map(finding),
-                        agent.exposure.injection_level !== "low" && "suspected prompt injection",
-                      ]
-                        .filter(Boolean)
-                        .join(", ") || "nothing sensitive"}
-                    </dd>
-                  </div>
-                  <div className="field w12">
-                    <dt>Active keys</dt>
-                    <dd>
+                  {agent.status === "disabled" && <p className="warning">Disabled. Every request is refused.</p>}
+                  <dl className="facts">
+                    <div>
+                      <dt>Carries from recent reading</dt>
+                      <dd>{[agent.exposure.label !== "public" && `${agent.exposure.label} data`, ...agent.exposure.sensitive_types.map(finding), agent.exposure.injection_level !== "low" && "suspected injection"].filter(Boolean).join(", ") || "nothing sensitive"}</dd>
+                    </div>
+                    <div>
+                      <dt>Tags</dt>
+                      <dd>{agent.tags.join(", ") || "none"}</dd>
+                    </div>
+                    <div>
+                      <dt>Registered</dt>
+                      <dd>{dateTime(agent.created_at)}</dd>
+                    </div>
+                    <div>
+                      <dt>{agent.keys.length === 1 ? "Key" : "Keys"}</dt>
                       {agent.keys.map((k) => (
-                        <div key={k.id}>
-                          <code>ag_{k.id}_…</code> <span className="muted small">created {dateTime(k.created_at)}{k.expires_at && `, stops working ${dateTime(k.expires_at)}`}</span>
-                        </div>
+                        <dd key={k.id}>
+                          <code>ag_{k.id}_…</code>
+                          {k.expires_at && <span className="soft"> until {dateTime(k.expires_at)}</span>}
+                        </dd>
                       ))}
-                    </dd>
-                  </div>
-                </dl>
-                <div className="scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Granted tool</th>
-                        <th>Allowed arguments</th>
-                        <th>Limits</th>
-                        {admin && (
-                          <th>
-                            <span className="sr">Change</span>
-                          </th>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {agent.grants.map((g: Grant) => (
-                        <tr key={g.tool}>
-                          <td>
+                    </div>
+                  </dl>
+                </article>
+                <section className="panel flush">
+                  <header>
+                    <h2>What it may do</h2>
+                    {admin && <button onClick={() => show({ kind: "grant", grant: null })}>Add permission</button>}
+                  </header>
+                  {agent.grants.length ? (
+                    <ul className="grants">
+                      {agent.grants.map((g) => (
+                        <li key={g.tool}>
+                          <Sign decision={g.mode === "approval" ? "require_approval" : "allow"} />
+                          <div>
                             <code>{g.tool}</code>
-                          </td>
-                          <td className="wrap">
-                            {Object.entries(g.args).map(([name, c]) => (
-                              <div key={name}>
-                                <code>{name}</code> <span className="muted small">{describe(c)}</span>
-                              </div>
-                            ))}
-                            {!Object.keys(g.args).length && <span className="muted">none</span>}
-                            {g.allow_extra_args && <span className="tag warn">also undeclared arguments</span>}
-                          </td>
-                          <td className="small">
-                            {g.mode === "approval" && <div>approval every time</div>}
-                            {g.rate_per_minute ? `${g.rate_per_minute} a minute` : g.mode !== "approval" && <span className="muted">policy only</span>}
-                          </td>
+                            <span className="soft"> {g.mode === "approval" ? "a person decides every time" : "the policy decides"}{g.rate_per_minute ? `, ${g.rate_per_minute} a minute at most` : ""}{g.expires_at ? `, until ${dateTime(g.expires_at)}` : ""}</span>
+                            <dl className="limits">
+                              {Object.entries(g.args).map(([name, c]) => (
+                                <div key={name}>
+                                  <dt>{name}</dt>
+                                  <dd>{limits(c)}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                            {g.allow_extra_args && <span className="tag bad">accepts unlisted arguments</span>}
+                          </div>
                           {admin && (
-                            <td className="nowrap">
-                              <button className="plain" onClick={() => show({ kind: "grant", text: JSON.stringify(g, null, 2) })}>
-                                Edit<span className="sr"> {g.tool}</span>
-                              </button>
-                              <button className="plain" onClick={() => show({ kind: "remove", tool: g.tool })}>
-                                Remove<span className="sr"> {g.tool}</span>
-                              </button>
-                            </td>
+                            <button className="link" onClick={() => show({ kind: "grant", grant: g })}>
+                              Change<span className="sr"> {g.tool}</span>
+                            </button>
                           )}
-                        </tr>
+                        </li>
                       ))}
-                    </tbody>
-                  </table>
-                  {!agent.grants.length && <div className="empty">This agent has no grants, so every request is denied.</div>}
-                </div>
-                {admin && (
-                  <div className="pad">
-                    <button onClick={() => show({ kind: "grant", text: NEW_GRANT })}>Add grant</button>
-                  </div>
-                )}
-              </article>
+                    </ul>
+                  ) : (
+                    <p className="soft pad">Nothing yet, so every request is refused.</p>
+                  )}
+                </section>
+                <section className="panel flush">
+                  <header>
+                    <h2>What it asked for lately</h2>
+                    <Link href={`/activity/?agent=${encodeURIComponent(agent.name)}`}>All its activity</Link>
+                  </header>
+                  <Load from={recent}>{({ items: rows }) => (rows.length ? <ActionTable rows={rows} short /> : <p className="soft pad">Nothing yet. <Link href="/sdk/">Connect it</Link></p>)}</Load>
+                </section>
+              </div>
             )}
           </div>
         )}
@@ -238,7 +202,7 @@ export default function Agents() {
 
       {open?.kind === "new" && (
         <Dialog title="Register agent" onClose={() => show(null)}>
-          <form onSubmit={create} style={{ padding: 0 }}>
+          <form onSubmit={create}>
             <label>
               Name <span className="hint">Lower-case letters, digits, - and _</span>
               <input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,62}" autoFocus />
@@ -248,10 +212,10 @@ export default function Agents() {
               <input name="description" maxLength={300} />
             </label>
             <label>
-              Tags <span className="hint">Separated by commas. Policies can match them.</span>
+              Tags <span className="hint">Separated by commas. Rules can name them.</span>
               <input name="tags" />
             </label>
-            {error && <div className="error">{error}</div>}
+            {error && <div className="error" role="alert">{error}</div>}
             <div className="row end">
               <button type="button" onClick={() => show(null)}>
                 Cancel
@@ -264,11 +228,11 @@ export default function Agents() {
         </Dialog>
       )}
       {open?.kind === "key" && (
-        <Dialog title={`API key for ${open.name}`} onClose={() => show(null)}>
-          <p>Copy it now. The gateway stores only a hash and cannot show it again.</p>
+        <Dialog title={`Key for ${open.name}`} onClose={() => show(null)}>
+          <p>Copy it now. The gateway keeps only a hash and cannot show it again. Give it to the tool or the proxy, not to the model.</p>
           <div className="secret">{open.key}</div>
           <div className="row end">
-            <button onClick={() => navigator.clipboard.writeText(open.key)}>Copy key</button>
+            <button onClick={() => void navigator.clipboard.writeText(open.key).then(() => say("Key copied."))}>Copy key</button>
             <button className="primary" onClick={() => show(null)}>
               Done
             </button>
@@ -276,77 +240,41 @@ export default function Agents() {
         </Dialog>
       )}
       {open?.kind === "rotate" && agent && (
-        <Dialog title={`Rotate the key of ${agent.name}`} onClose={() => show(null)}>
-          <form onSubmit={(e) => rotate(e, agent)} style={{ padding: 0 }}>
+        <Dialog title={`New key for ${agent.name}`} onClose={() => show(null)}>
+          <form onSubmit={(e) => rotate(e, agent)}>
             <label>
-              Current keys stop working
+              The current key stops working
               <select name="grace" defaultValue="0">
                 <option value="0">immediately</option>
                 <option value="600">in 10 minutes</option>
                 <option value="86400">in 24 hours</option>
               </select>
             </label>
-            {error && <div className="error">{error}</div>}
+            {error && <div className="error" role="alert">{error}</div>}
             <div className="row end">
               <button type="button" onClick={() => show(null)}>
                 Cancel
               </button>
               <button className="primary" disabled={busy}>
-                Rotate key
+                Make a new key
               </button>
             </div>
           </form>
         </Dialog>
       )}
-      {open?.kind === "grant" && agent && (
-        <Dialog title={`Grant for ${agent.name}`} onClose={() => show(null)}>
-          <p className="muted small">
-            Argument types: string, number, integer, boolean, enum, email, url, path, object, list, any. A grant for the same tool is replaced.
-          </p>
-          <textarea
-            className="code"
-            rows={16}
-            aria-label="Grant as JSON"
-            spellCheck={false}
-            value={open.text}
-            onChange={(e) => setOpen({ kind: "grant", text: e.target.value })}
-          />
-          {error && (
-            <div className="error" role="alert">
-              {error}
-            </div>
-          )}
+      {open?.kind === "off" && agent && (
+        <Dialog title={`Disable ${agent.name}?`} onClose={() => show(null)}>
+          <p>Every request it makes is refused until someone enables it again. Requests of it that wait for a person are closed.</p>
+          {error && <div className="error" role="alert">{error}</div>}
           <div className="row end">
             <button onClick={() => show(null)}>Cancel</button>
-            <button className="primary" disabled={busy} onClick={() => saveGrant(agent, open.text)}>
-              Save grant
+            <button className="danger" disabled={busy} onClick={() => setStatus(agent, "disabled")}>
+              Disable agent
             </button>
           </div>
         </Dialog>
       )}
-      {open?.kind === "remove" && agent && (
-        <Dialog title={`Remove the grant for ${open.tool}?`} onClose={() => show(null)}>
-          <p>
-            {agent.name} will be denied every use of <code>{open.tool}</code>.
-          </p>
-          {error && <div className="error">{error}</div>}
-          <div className="row end">
-            <button onClick={() => show(null)}>Cancel</button>
-            <button
-              className="danger"
-              disabled={busy}
-              onClick={() =>
-                act(async () => {
-                  await api(`/agents/${agent.id}/grants?tool=${encodeURIComponent(open.tool)}`, "DELETE");
-                  return null;
-                })
-              }
-            >
-              Remove grant
-            </button>
-          </div>
-        </Dialog>
-      )}
+      {open?.kind === "grant" && agent && <GrantEditor agent={agent} grant={open.grant} onClose={() => show(null)} onDone={agents.reload} />}
     </>
   );
 }

@@ -2,105 +2,102 @@
 
 import { Fragment, useState } from "react";
 
-import { useCan } from "@/components/shell";
-import { JsonView, Load } from "@/components/ui";
+import { useShell } from "@/components/shell";
+import { Head, JsonView, Load } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
-import { dateTime } from "@/lib/format";
-import type { AuditEntry, Label } from "@/lib/types";
+import { dateTime, save } from "@/lib/format";
+import { useParam } from "@/lib/state";
+import type { AuditEntry } from "@/lib/types";
 
-interface Check {
-  ok: boolean;
-  entries: number;
-  head: string;
-  error: string | null;
-}
-
-function summary(entry: AuditEntry): string {
-  const p = entry.payload;
-  return [p.tool, p.agent, p.username, p.prefix, p.reason, p.note].filter((v) => typeof v === "string" && v).join(", ");
-}
+interface Check { ok: boolean; entries: number; head: string; error: string | null }
+interface Page { items: AuditEntry[]; more: boolean }
+const KINDS: [string, string][] = [["", "All entries"], ["action.", "Actions"], ["approval.", "Approvals"], ["claim.refused", "Refused approvals"], ["agent.", "Agents"], ["grant.", "Permissions"], ["policy.", "Policies"], ["label.", "Folder markings"], ["user.", "People"], ["system.", "System"]];
+const summary = (e: AuditEntry): string => [e.payload.tool, e.payload.agent, e.payload.username, e.payload.prefix, e.payload.reason, e.payload.note].filter((v) => typeof v === "string" && v).join(", ");
 
 export default function Audit() {
-  const [kind, setKind] = useState("");
+  const [kind, setKind] = useParam("kind");
   const [before, setBefore] = useState<number[]>([]);
   const cursor = before.at(-1);
-  const log = useApi<{ items: AuditEntry[]; more: boolean }>(
-    `/audit?limit=50${kind && `&kind=${kind}`}${cursor ? `&before=${cursor}` : ""}`,
-    cursor ? [] : ["audit"],
-  );
-  const labels = useApi<{ prefix: string; label: Label }[]>("/labels");
-  const admin = useCan("admin");
+  const log = useApi<Page>(`/audit?limit=50${kind && `&kind=${kind}`}${cursor ? `&before=${cursor}` : ""}`, cursor ? [] : ["audit"]);
+  const { open: openAction, say, fail } = useShell();
   const [open, setOpen] = useState<number | null>(null);
   const [check, setCheck] = useState<Check | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function verify() {
+  async function run(work: () => Promise<void>) {
     setBusy(true);
-    setError(null);
     try {
-      setCheck(await api<Check>("/audit/verify", "POST"));
+      await work();
     } catch (e) {
-      setError((e as Error).message);
+      fail(e);
     } finally {
       setBusy(false);
     }
   }
-  async function change(work: () => Promise<unknown>) {
-    try {
-      await work();
-      setError(null);
-      labels.reload();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
+  const verify = () => run(async () => setCheck(await api<Check>("/audit/verify", "POST")));
+  const download = () =>
+    run(async () => {
+      const rows: AuditEntry[] = [];
+      let from = "";
+      while (rows.length < 5000) {
+        const page = await api<Page>(`/audit?limit=200${kind && `&kind=${kind}`}${from}`);
+        rows.push(...page.items);
+        if (!page.more || !page.items.length) break;
+        from = `&before=${page.items.at(-1)!.seq}`;
+      }
+      save("agentguard-audit", rows as unknown as Record<string, unknown>[], "json");
+      say(`${rows.length} entries saved.`);
+    });
 
   return (
     <>
-      <div className="head">
-        <div>
-          <h1>Audit log</h1>
-          <p>Each entry includes a keyed hash of the one before it, so an edited, removed or reordered entry breaks the chain. Sensitive values are masked before they are written.</p>
-        </div>
-        <button className="primary" onClick={verify} disabled={busy}>
-          {busy ? "Checking" : "Verify chain"}
-        </button>
-      </div>
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
+      <Head
+        title="Audit trail"
+        end={
+          <>
+            <button disabled={busy} onClick={download}>
+              Export JSON
+            </button>
+            <button className="primary" onClick={verify} disabled={busy}>
+              {busy ? "Checking" : "Check the chain"}
+            </button>
+          </>
+        }
+      >
+        Every entry carries a keyed hash of the one before it, so a changed, removed or reordered entry breaks the chain. Sensitive values are masked before they are written.
+      </Head>
       {check && (
-        <div className={check.ok ? "notice" : "error"} role="status">
-          {check.ok ? `All ${check.entries.toLocaleString()} entries are intact.` : `The chain is broken: ${check.error}.`}
-          <div className="small">
-            Head <code>{check.head}</code>
+        <div className={check.ok ? "chain" : "chain broken"} role="status">
+          <svg viewBox="0 0 120 24" aria-hidden="true">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <path key={i} d={`M${8 + i * 23} 3h13l6 9l-6 9h-13l-6 -9z`} opacity={!check.ok && i > 2 ? 0.25 : 1} />
+            ))}
+          </svg>
+          <div>
+            <strong>{check.ok ? `All ${check.entries.toLocaleString()} entries are intact.` : `The chain is broken: ${check.error}.`}</strong>
+            <p className="wrap">
+              Newest hash <code>{check.head}</code>
+              {check.ok && ". Keep a copy of it somewhere else: with it you can later prove that the end of the log was not cut off."}
+            </p>
           </div>
         </div>
       )}
-      <section className="sheet">
+      <section className="panel flush">
         <header>
-          <label className="row" style={{ display: "flex" }}>
+          <label className="inline">
             Show
             <select
-              style={{ width: "auto" }}
               value={kind}
               onChange={(e) => {
                 setKind(e.target.value);
                 setBefore([]);
               }}
             >
-              <option value="">all entries</option>
-              <option value="action.">actions</option>
-              <option value="approval.">approvals</option>
-              <option value="claim.refused">refused approvals</option>
-              <option value="agent.">agents</option>
-              <option value="grant.">grants</option>
-              <option value="policy.">policies</option>
-              <option value="user.">people</option>
-              <option value="system.">system</option>
+              {KINDS.map(([k, name]) => (
+                <option key={k} value={k}>
+                  {name}
+                </option>
+              ))}
             </select>
           </label>
           <div className="row">
@@ -116,52 +113,61 @@ export default function Audit() {
           {({ items }) =>
             items.length ? (
               <div className="scroll">
-                <table>
+                <table className="audit">
                   <thead>
                     <tr>
                       <th>Entry</th>
-                      <th>Time</th>
+                      <th className="hide-sm">Time</th>
                       <th>Event</th>
-                      <th>By</th>
+                      <th className="hide-sm">By</th>
                       <th>Details</th>
-                      <th>Hash</th>
+                      <th className="hide-sm">Hash</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {items.map((e) => (
-                      <Fragment key={e.seq}>
-                        <tr className="pick" aria-selected={open === e.seq} onClick={() => setOpen(open === e.seq ? null : e.seq)}>
-                          <td className="num">
-                            <button
-                              className="link"
-                              aria-expanded={open === e.seq}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setOpen(open === e.seq ? null : e.seq);
-                              }}
-                            >
-                              {e.seq}
-                            </button>
-                          </td>
-                          <td className="nowrap num">{dateTime(e.ts)}</td>
-                          <td>
-                            <code>{e.kind}</code>
-                          </td>
-                          <td>{e.actor.replace(":", " ")}</td>
-                          <td className="wrap">{summary(e)}</td>
-                          <td>
-                            <code title={e.hash}>{e.hash.slice(0, 10)}</code>
-                          </td>
-                        </tr>
-                        {open === e.seq && (
-                          <tr>
-                            <td colSpan={6}>
-                              <JsonView value={{ ...e.payload, previous_hash: e.prev_hash, hash: e.hash }} label={`Entry ${e.seq}`} />
+                    {items.map((e) => {
+                      const flip = () => setOpen(open === e.seq ? null : e.seq);
+                      const action = typeof e.payload.action === "string" && e.payload.action.startsWith("act_") ? e.payload.action : null;
+                      return (
+                        <Fragment key={e.seq}>
+                          <tr className="pick" aria-selected={open === e.seq} onClick={flip}>
+                            <td>
+                              <button
+                                className="link num"
+                                aria-expanded={open === e.seq}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  flip();
+                                }}
+                              >
+                                {e.seq}
+                              </button>
+                            </td>
+                            <td className="nowrap hide-sm soft">{dateTime(e.ts)}</td>
+                            <td>
+                              <code>{e.kind}</code>
+                            </td>
+                            <td className="hide-sm">{e.actor.replace(":", " ")}</td>
+                            <td className="wrap">{summary(e)}</td>
+                            <td className="hide-sm">
+                              <code title={e.hash}>{e.hash.slice(0, 10)}</code>
                             </td>
                           </tr>
-                        )}
-                      </Fragment>
-                    ))}
+                          {open === e.seq && (
+                            <tr>
+                              <td colSpan={6}>
+                                <JsonView value={{ time: new Date(e.ts * 1000).toISOString(), by: e.actor, ...e.payload, previous_hash: e.prev_hash, hash: e.hash }} label={`Entry ${e.seq}`} />
+                                {action && (
+                                  <button className="link" onClick={() => openAction(action)}>
+                                    Open the action
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -172,64 +178,6 @@ export default function Audit() {
             )
           }
         </Load>
-      </section>
-      <section className="sheet">
-        <header>
-          <div>
-            <h2>Document labels</h2>
-            <span className="muted small">Files under these folders count as classified, whatever their text says.</span>
-          </div>
-        </header>
-        <Load from={labels} empty="No folder is labelled.">
-          {(rows) => (
-            <table>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.prefix}>
-                    <td>
-                      <code>{r.prefix}</code>
-                    </td>
-                    <td>
-                      <span className={r.label === "confidential" || r.label === "restricted" ? "tag warn" : "tag"}>{r.label}</span>
-                    </td>
-                    {admin && (
-                      <td style={{ textAlign: "right" }}>
-                        <button className="plain" onClick={() => change(() => api(`/labels?prefix=${encodeURIComponent(r.prefix)}`, "DELETE"))}>
-                          Remove<span className="sr"> label on {r.prefix}</span>
-                        </button>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Load>
-        {admin && (
-          <form
-            className="pad row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const form = e.currentTarget;
-              const data = new FormData(form);
-              void change(() => api("/labels", "PUT", { prefix: data.get("prefix"), label: data.get("label") })).then(() => form.reset());
-            }}
-          >
-            <label style={{ flex: "1 1 220px" }}>
-              Folder
-              <input name="prefix" required placeholder="/docs/legal" />
-            </label>
-            <label>
-              Label
-              <select name="label" defaultValue="confidential">
-                <option>internal</option>
-                <option>confidential</option>
-                <option>restricted</option>
-              </select>
-            </label>
-            <button style={{ alignSelf: "end" }}>Add label</button>
-          </form>
-        )}
       </section>
     </>
   );

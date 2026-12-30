@@ -24,15 +24,17 @@ export default function Login() {
   }
 
   return (
-    <main className="gate">
-      <div className="sheet">
-        <header>
-          <h1 className="brand" style={{ color: "inherit", padding: 0 }}>
-            <Brand />
-          </h1>
-        </header>
+    <main className="login">
+      <svg className="ring" viewBox="-500 -500 1000 1000" aria-hidden="true">
+        {TILES.map(([x, y, k], i) => (
+          <path key={i} d={`M${x - 26} ${y - 45}h52l26 45l-26 45h-52l-26 -45z`} className={k} />
+        ))}
+      </svg>
+      <div>
+        <h1>
+          <Brand size={44} /> AgentGuard
+        </h1>
         <form onSubmit={submit}>
-          <p className="muted">Agent actions are checked here before they happen. Sign in to review them.</p>
           <label>
             Username
             <input name="username" autoComplete="username" autoCapitalize="none" required maxLength={64} autoFocus />
@@ -49,12 +51,25 @@ export default function Login() {
           <button className="primary" disabled={busy}>
             {busy ? "Signing in" : "Sign in"}
           </button>
-          <p className="muted small">The first run prints the passwords in the terminal.</p>
         </form>
-        <div className="mrz" aria-hidden="true">
-          {"P<AGENTGUARD<<CHECKPOINT<<<<<<<<<<<<<<<<<<<<<<<"}
-        </div>
+        <p className="soft">The first start prints the passwords in the terminal. To set a new one, run <code>python -m agentguard reset-password</code> on the machine that runs the gateway.</p>
       </div>
     </main>
   );
 }
+
+/** A shell of tiles around the form: most closed, a few open, a few waiting. */
+const TILES = (() => {
+  const out: [number, number, string][] = [];
+  for (let q = -7; q <= 7; q++) {
+    for (let r = -7; r <= 7; r++) {
+      const x = q * 82;
+      const y = (r + q / 2) * 94;
+      const far = Math.hypot(x, y);
+      if (far < 300 || far > 520) continue;
+      const n = Math.abs(q * 7 + r * 13) % 11;
+      out.push([x, y, n === 3 ? "wait" : n === 5 ? "open" : ""]);
+    }
+  }
+  return out;
+})();

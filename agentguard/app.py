@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
-from .api import agents, console
+from .api import agents, console, insight
 from .audit import AuditLog
 from .config import Settings
 from .db import Database
@@ -161,6 +161,7 @@ def create_app(gw: Gateway) -> FastAPI:
 
     app.include_router(agents.router)
     app.include_router(console.router)
+    app.include_router(insight.router)
 
     web = gw.settings.web_dir.resolve()
 

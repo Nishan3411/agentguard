@@ -51,6 +51,12 @@ State is in the `agentguard-data` volume. Inside the container the gateway liste
 the port on `127.0.0.1` of the host only. Agents in other containers on the same Compose network can use
 `http://agentguard:7450` once `agentguard` is added to `AGENTGUARD_ALLOWED_HOSTS`.
 
+## Public site
+
+`site/` is separate from the gateway and needs no server of its own: `npm run build` writes plain files to `site/out`, for any static
+host. Under a path instead of a domain root, name the path at build time: `SITE_BASE=/agentguard npm run build`. The site makes no
+requests to a gateway; its policy demo runs in the visitor's browser. It has been served locally only, not from a public host.
+
 ## TLS
 
 The gateway speaks plain HTTP. API keys and session cookies must not cross a network that way, so put a reverse

@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -188,12 +189,14 @@ def test_protocol_level_bypasses(server, new_agent, files, policy, approver):
         request = next((p for p in approver.pending() if p["session"] == "mcp-raw"), None)
         if request:
             break
+        time.sleep(0.05)
     assert request
     assert "still in use" in raw.ask(call(3, "read", path="/docs/a.md"))["error"]["message"]
     raw.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3}})
     for _ in range(100):
         if not any(p["session"] == "mcp-raw" for p in approver.pending()):
             break
+        time.sleep(0.05)
     assert approver.decide(request, "approve").status_code == 409
     assert raw.ask({"jsonrpc": "2.0", "id": 4, "method": "ping"})["id"] == 4
     assert not (files / "docs" / "late.md").exists()

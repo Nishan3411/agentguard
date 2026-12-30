@@ -180,3 +180,33 @@ export interface AuditEntry {
   prev_hash: string;
   hash: string;
 }
+
+type Split = Record<Decision, number>;
+export interface Point { id: string; ts: number; tool: string; agent: string; decision: Decision; status: string; layer: string; rule_id: string | null; score: number }
+export interface Analytics {
+  hours: number;
+  until: number;
+  total: number;
+  truncated: boolean;
+  points: Point[];
+  agents: ({ name: string } & Split)[];
+  tools: ({ tool: string; last_at: number; agents: string[] } & Split)[];
+  types: ({ type: string; severity: string } & Split)[];
+  rules: { layer: string; rule_id: string | null; decision: Decision; n: number; reason: string }[];
+  labels: Partial<Record<Label, Split>>;
+  injection: Partial<Record<"low" | "medium" | "high", Split>>;
+  obfuscation: Record<string, number>;
+  approvals: { status: Record<string, number>; people: { name: string; approved: number; rejected: number }[]; median_seconds: number | null; slowest_seconds: number | null };
+}
+
+export interface GatewaySettings {
+  limits: { approval_ttl: number; claim_window: number; max_pending_per_agent: number; taint_window: number; session_hours: number; max_body: number; four_eyes: boolean; secure_cookies: boolean };
+  detectors: { type: string; severity: string; checked: boolean }[];
+  injection_rules: { id: string; weight: number }[];
+  classifier: Record<string, Json> | null;
+  forwarder: Overview["forwarder"];
+  opa: boolean;
+}
+
+export interface LabelRow { prefix: string; label: Label }
+export interface Person { id: string; username: string; role: Role; disabled: number; created_at: number }

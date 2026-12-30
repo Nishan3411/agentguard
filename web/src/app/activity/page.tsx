@@ -1,80 +1,179 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { ActionForm, Load, Mark, SignalTags, statusText } from "@/components/ui";
+import { useShell } from "@/components/shell";
+import { ActionTable } from "@/components/table";
+import { DECISIONS, Head, Load, WORD } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
-import { clock, dateTime, decidedBy } from "@/lib/format";
-import type { ActionDetail, ActionRow } from "@/lib/types";
+import { save } from "@/lib/format";
+import { useParam, useStored } from "@/lib/state";
+import type { ActionRow, Agent } from "@/lib/types";
 
-function Activity() {
-  const params = useSearchParams();
-  const [id, setId] = useState<string | null>(params.get("id"));
-  const [decision, setDecision] = useState("");
-  const [typed, setTyped] = useState("");
-  const [q, setQ] = useState("");
+interface View { name: string; q: string; decision: string; agent: string }
+interface Page { items: ActionRow[]; more: boolean }
+
+export default function Activity() {
+  const { say, fail } = useShell();
+  const agents = useApi<Agent[]>("/agents");
+  const [q, setQ] = useParam("q");
+  const [decision, setDecision] = useParam("decision");
+  const [agent, setAgent] = useParam("agent");
+  const [typed, setTyped] = useState(q);
+  const [views, setViews] = useStored<View[]>("ag-views", []);
+  const [paused, setPaused] = useState(false);
   const [older, setOlder] = useState<ActionRow[]>([]);
   const [more, setMore] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const detailRef = useRef<HTMLDivElement>(null);
+  const [naming, setNaming] = useState(false);
+  const written = useRef(q);
 
   useEffect(() => {
-    const timer = setTimeout(() => setQ(typed.trim()), 250);
+    if (q !== written.current) setTyped((written.current = q)); // came from a link or the palette
+  }, [q]);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const next = typed.trim();
+      if (next !== written.current) setQ((written.current = next));
+    }, 250);
     return () => clearTimeout(timer);
-  }, [typed]);
+  }, [typed, setQ]);
 
-  const query = new URLSearchParams({ limit: "40", ...(decision && { decision }), ...(q && { q }) }).toString();
-  const list = useApi<{ items: ActionRow[]; more: boolean }>(`/actions?${query}`, ["action", "approval"]);
-  const detail = useApi<ActionDetail>(id ? `/actions/${id}` : null, ["action", "approval"]);
-
+  const query = new URLSearchParams({ limit: "50", ...(decision && { decision }), ...(q && { q }), ...(agent && { agent }) }).toString();
+  const list = useApi<Page>(`/actions?${query}`, paused ? [] : ["action", "approval"]);
+  const reload = list.reload;
   useEffect(() => {
     setOlder([]);
     setMore(null);
   }, [query]);
+  const filtered = Boolean(q || decision || agent);
+  const clear = () => {
+    setTyped((written.current = ""));
+    setQ(null);
+    setDecision(null);
+    setAgent(null);
+  };
+  const apply = (v: View) => {
+    setTyped((written.current = v.q));
+    setQ(v.q);
+    setDecision(v.decision);
+    setAgent(v.agent);
+  };
+  const same = (v: View) => v.q === q && v.decision === decision && v.agent === agent;
 
-  function open(next: string) {
-    setId(next);
-    history.replaceState(null, "", `/activity/?id=${next}`);
-    requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: "nearest" }));
-  }
-
-  async function loadOlder(before: number) {
+  async function further(before: number) {
     try {
-      const page = await api<{ items: ActionRow[]; more: boolean }>(`/actions?${query}&before=${before}`);
+      const page = await api<Page>(`/actions?${query}&before=${before}`);
       setOlder((rows) => [...rows, ...page.items]);
       setMore(page.more);
-      setError(null);
     } catch (e) {
-      setError((e as Error).message);
+      fail(e);
+    }
+  }
+  /** Everything that matches, up to 2,000, not only what is on the screen. */
+  async function download(kind: "csv" | "json") {
+    try {
+      const rows: ActionRow[] = [];
+      let before = "";
+      while (rows.length < 2000) {
+        const page = await api<Page>(`/actions?${query.replace("limit=50", "limit=200")}${before}`);
+        rows.push(...page.items);
+        if (!page.more || !page.items.length) break;
+        before = `&before=${page.items.at(-1)!.seq}`;
+      }
+      save("agentguard-actions", rows.map((a) => ({ time: new Date(a.ts * 1000).toISOString(), id: a.id, agent: a.agent, session: a.session, tool: a.tool, decision: a.decision, layer: a.layer, rule: a.rule_id, reason: a.reason, status: a.status, policy_version: a.policy_version, content: a.signals.label, sensitive: a.signals.sensitive.types.join(" "), injection: a.signals.injection.level, destinations: [...a.destinations.emails, ...a.destinations.domains, ...a.destinations.paths].join(" ") })), kind);
+      say(`${rows.length} actions saved.`);
+    } catch (e) {
+      fail(e);
     }
   }
 
   return (
     <>
-      <div className="head">
-        <div>
-          <h1>Activity</h1>
-          <p>Every action an agent proposed, updated live. Select one to see its arguments and the rule that decided it.</p>
+      <Head
+        title="Live activity"
+        end={
+          <>
+            <button
+              aria-pressed={paused}
+              onClick={() => {
+                if (paused) reload();
+                setPaused(!paused);
+              }}
+            >
+              {paused ? "Resume" : "Pause"}
+            </button>
+            <button onClick={() => download("csv")}>Export CSV</button>
+            <button onClick={() => download("json")}>Export JSON</button>
+          </>
+        }
+      >
+        {paused ? "Paused. New actions are still checked and recorded, the list just stands still." : "New actions appear at the top as agents ask."}
+      </Head>
+      <div className="row filters">
+        <label style={{ flex: "1 1 240px" }}>
+          <span className="sr">Search tools, reasons and arguments</span>
+          <input type="search" placeholder="Tool, reason or argument" value={typed} onChange={(e) => setTyped(e.target.value)} style={{ width: "100%" }} />
+        </label>
+        <div className="seg" role="group" aria-label="Outcome">
+          {["", ...DECISIONS].map((d) => (
+            <button key={d} aria-pressed={decision === d} onClick={() => setDecision(d)}>
+              {d ? WORD[d as keyof typeof WORD] : "All"}
+            </button>
+          ))}
         </div>
-        <div className="row">
-          <label>
-            <span className="sr">Search tool, reason or arguments</span>
-            <input type="search" placeholder="Search" value={typed} onChange={(e) => setTyped(e.target.value)} />
-          </label>
-          <label>
-            <span className="sr">Decision</span>
-            <select value={decision} onChange={(e) => setDecision(e.target.value)}>
-              <option value="">All decisions</option>
-              <option value="allow">Allowed</option>
-              <option value="require_approval">Held</option>
-              <option value="deny">Denied</option>
-            </select>
-          </label>
-        </div>
+        <label>
+          <span className="sr">Agent</span>
+          <select value={agent} onChange={(e) => setAgent(e.target.value)}>
+            <option value="">All agents</option>
+            {agents.data?.map((a) => (
+              <option key={a.id} value={a.name}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {filtered && (
+          <button className="plain" onClick={clear}>
+            Clear
+          </button>
+        )}
       </div>
-      <div ref={detailRef}>{id && <Load from={detail}>{(a) => <ActionForm action={a} />}</Load>}</div>
-      <section className="sheet">
+      {(views.length > 0 || filtered) && (
+        <div className="row views">
+          <span className="soft">Saved views</span>
+          {views.map((v) => (
+            <span key={v.name} className="view" data-on={same(v) ? "" : undefined}>
+              <button className="link" onClick={() => apply(v)}>
+                {v.name}
+              </button>
+              <button className="plain" aria-label={`Remove the view ${v.name}`} onClick={() => setViews(views.filter((x) => x !== v))}>
+                ×
+              </button>
+            </span>
+          ))}
+          {filtered && !views.some(same) &&
+            (naming ? (
+              <form
+                className="row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const name = String(new FormData(e.currentTarget).get("name")).trim();
+                  if (!name) return;
+                  setViews([...views.filter((v) => v.name !== name), { name, q, decision, agent }]);
+                  setNaming(false);
+                }}
+              >
+                <input name="name" aria-label="Name of the view" placeholder="Name" maxLength={40} autoFocus required />
+                <button>Save</button>
+              </form>
+            ) : (
+              <button className="link" onClick={() => setNaming(true)}>
+                Save this view
+              </button>
+            ))}
+        </div>
+      )}
+      <section className="panel flush" aria-label="Actions">
         <Load from={list}>
           {(page) => {
             const known = new Set(page.items.map((i) => i.id));
@@ -83,79 +182,24 @@ function Activity() {
             if (!last) {
               return (
                 <div className="empty">
-                  <strong>{q || decision ? "No action matches" : "No activity yet"}</strong>
-                  {q || decision ? "Change the search or the decision filter." : "Actions appear here as agents make them."}
+                  <strong>{filtered ? "No action matches" : "No activity yet"}</strong>
+                  {filtered ? <button className="link" onClick={clear}>Clear the filters</button> : "Actions appear here as agents make them."}
                 </div>
               );
             }
             return (
               <>
-                <div className="scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Time</th>
-                        <th>Decision</th>
-                        <th>Action</th>
-                        <th>Decided by</th>
-                        <th>Signals</th>
-                        <th>State</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((a) => (
-                        <tr key={a.id} className="pick" aria-selected={a.id === id} onClick={() => open(a.id)}>
-                          <td className="num nowrap" title={dateTime(a.ts)}>
-                            {clock(a.ts)}
-                          </td>
-                          <td>
-                            <Mark decision={a.decision} />
-                          </td>
-                          <td className="wrap">
-                            <button
-                              className="link"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                open(a.id);
-                              }}
-                            >
-                              {a.tool}
-                            </button>
-                            <div className="muted small">
-                              {a.agent}, {[...a.destinations.domains, ...a.destinations.paths].join(", ") || "no destination"}
-                            </div>
-                          </td>
-                          <td>
-                            <code>{decidedBy(a.layer, a.rule_id)}</code>
-                          </td>
-                          <td>
-                            <SignalTags signals={a.signals} />
-                          </td>
-                          <td className="small">{statusText(a.status)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <ActionTable rows={rows} />
                 {(more ?? page.more) && (
-                  <div className="pad">
-                    <button onClick={() => loadOlder(last.seq)}>Load older actions</button>
+                  <div className="pad" style={{ paddingBottom: 12 }}>
+                    <button onClick={() => further(last.seq)}>Load older actions</button>
                   </div>
                 )}
-                {error && <div className="error">{error}</div>}
               </>
             );
           }}
         </Load>
       </section>
     </>
-  );
-}
-
-export default function Page() {
-  return (
-    <Suspense>
-      <Activity />
-    </Suspense>
   );
 }

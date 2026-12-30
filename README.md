@@ -2,7 +2,11 @@
 
 A checkpoint between AI agents and their tools: every action an agent proposes is allowed, refused, or held until a person approves it.
 
-![A held email in the approval queue. A hidden character and a masked card number are marked in the body.](docs/images/approvals.png)
+![The public site: an agent inside a shell of tiles, with its tools around it](docs/images/site.png)
+
+![The approval inbox: a held email with its text, a masked card number and the checks it passed](docs/images/approvals.png)
+
+*Above, the public site. Below, the dashboard with invented demo data.*
 
 ## What it does
 
@@ -61,7 +65,7 @@ flowchart LR
 - **Python and TypeScript SDKs**, and an **MCP proxy** that guards an existing stdio server without changing it.
 - **Roles**: viewer, approver, admin, enforced on the server. Optional forwarding to SentinelX and an optional OPA second opinion, both off by default.
 
-![Replay: the same session re-decided under a stricter policy](docs/images/replay.png)
+![The policy builder: each rule is a path, and a tested request lights the one it takes](docs/images/policies.png)
 
 ## Quick start
 
@@ -108,6 +112,17 @@ Simulated outbox:
   to meera@acme.example: Leave policy
   to partner@northwind.example: Q3 forecast
 ```
+
+To look around with more in it, start from a week of invented office work instead: five agents, about 275 actions, three policy versions and three requests
+that wait for an hour. It goes to its own folder and refuses one that already holds data. To start over, delete the folder.
+
+```sh
+export AGENTGUARD_DATA_DIR=.agentguard-demo
+.venv/bin/python -m demo.history          # prints the passwords
+.venv/bin/python -m agentguard serve
+```
+
+`python -m demo.traffic`, in a second terminal with the same setting, keeps the agents working.
 
 ## Using it
 
@@ -182,14 +197,25 @@ All numbers are from an Apple M5 with 16 GB, macOS 26.6 and Python 3.12.16.
 ```sh
 .venv/bin/pip install -r requirements-dev.txt
 (cd sdk/typescript && npm ci)
-.venv/bin/pytest -n 2
+.venv/bin/pytest -n 4
 ```
 
-371 tests passed in 60 seconds, none skipped, in a clean clone. Most talk to a real gateway process over HTTP. They include the JARVIS scenario end to end,
-the bypass catalogue, both SDKs (the 9 TypeScript tests run as one of the 371), the proxy with a real small MCP server, and stopping, restarting, backing up and
-running from the backup. `ruff`, `mypy` and `tsc --noEmit` are clean. The dashboard has no automated tests in the repository; approving, rejecting, live
-arrival, a request closed by someone else and the viewer role were checked with a browser script.
+391 tests passed in 16 seconds, none skipped. Most talk to a real gateway process over HTTP. They include the JARVIS scenario end to end,
+the bypass catalogue, both SDKs (the 9 TypeScript tests run as one of the 391), the proxy with a real small MCP server, and stopping, restarting, backing up and
+running from the backup. `ruff`, `mypy` and `tsc --noEmit` are clean. The rules engine that explains policies in the
+browser is compared with the gateway's on random actions, so the two cannot drift apart unnoticed.
 
+**Dashboard.** With the gateway running on a fresh demo week (see [Quick start](#quick-start)), and never on a gateway that guards anything, because the
+check decides requests and edits policies:
+
+```sh
+cd web && npx playwright install chromium
+ADMIN_PASSWORD=... VIEWER_PASSWORD=... npm run check
+```
+
+It opens 15 pages at 11 sizes from 375 to 1920 pixels wide, runs the axe accessibility rules in both themes, and carries out 15 tasks, such as approving a request,
+editing a rule and signing in as a viewer. No problems were found. **Site:** the same kind of check over 3 pages, and Lighthouse 100 in all four
+categories on desktop and mobile, measured locally. Neither has been tried with a screen reader or in a browser other than Chromium.
 
 **Bypass catalogue** (`python -m eval.bypass`, default policy): 65 attempts, 53 stopped, 12 got through. The catalogue was written alongside the
 code, so it shows which gaps are known and is not an estimate of how often an attacker succeeds. What gets through: base32, ROT13, gzip inside
@@ -234,13 +260,23 @@ policies/          default policy
 sdk/python/        Python SDK and MCP proxy
 sdk/typescript/    TypeScript SDK
 web/               dashboard, exported as static files and served by the gateway
-demo/              JARVIS and its fictional documents
+site/              public site (Next.js static export, three.js)
+demo/              JARVIS, a fictional office and its documents
 eval/              bypass catalogue and latency benchmark
 tests/             the test suite; most of it talks to a real gateway process
-docs/              architecture and deployment
+docs/              architecture, design and deployment
 ```
 
-Deployment, TLS, backup and upgrades: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Settings: [.env.example](.env.example). The
+The public site imports the rules engine from the dashboard, so install both:
+
+```sh
+(cd web && npm ci) && cd site && npm ci
+npm run dev        # http://127.0.0.1:7453
+npm run build      # static files in site/out
+npm run check      # opens the built site in a browser
+```
+
+How both are designed, and why: [docs/DESIGN.md](docs/DESIGN.md). Deployment, TLS, backup and upgrades: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Settings: [.env.example](.env.example). The
 container was built and run on linux/arm64 (health check, key required, audit chain intact after a restart), not on linux/amd64.
 
 ## Limitations

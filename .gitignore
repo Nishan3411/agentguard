@@ -7,11 +7,14 @@ __pycache__/
 node_modules/
 .next/
 web/out/
+web/.preview/
+site/out/
 sdk/typescript/dist/
 *.egg-info/
 build/
 # runtime state: database, audit key, trained model, demo credentials
 .agentguard/
+.agentguard-demo/
 *.db
 *.db-wal
 *.db-shm

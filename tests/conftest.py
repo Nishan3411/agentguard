@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import uuid
 from collections.abc import Callable, Iterator
@@ -35,7 +36,9 @@ PORTS = range(7465, 7500)  # the range assigned to this project
 
 
 def free_port() -> int:
-    for port in PORTS:
+    # Each parallel worker starts looking at its own place, or two would pick the same port at once.
+    start = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0")[2:]) * 8 % len(PORTS)
+    for port in [*PORTS[start:], *PORTS[:start]]:
         with socket.socket() as probe:
             try:
                 probe.bind(("127.0.0.1", port))

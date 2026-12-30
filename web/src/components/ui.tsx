@@ -1,40 +1,83 @@
 "use client";
 
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import type { Loaded } from "@/lib/api";
-import { decidedBy, finding, words } from "@/lib/format";
-import type { ActionDetail, Condition, Decision, Finding, Json, Signals, TraceEntry } from "@/lib/types";
+import { finding, words } from "@/lib/format";
+import { fieldLabel, OPS } from "@/lib/policy";
+import type { Condition, Decision, Finding, Json, Signals, TraceEntry } from "@/lib/types";
 
-const LABEL: Record<Decision, string> = { allow: "Allowed", require_approval: "Held", deny: "Denied" };
+export const WORD: Record<Decision, string> = { allow: "Allowed", require_approval: "Held", deny: "Refused" };
+export const DECISIONS: Decision[] = ["allow", "require_approval", "deny"];
+
+export function Icon({ d, size = 20 }: { d: string; size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.800" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** The three outcomes differ in shape as well as colour: through, waiting, stopped. */
+const SIGN: Record<Decision, string> = { allow: "M2 10h15M12 5l5 5-5 5", require_approval: "M7 4v12M13 4v12", deny: "M2 10h9M15 3v14" };
+export function Sign({ decision, size = 16 }: { decision: Decision; size?: number }) {
+  return (
+    <svg viewBox="0 0 20 20" width={size} height={size} className={`sign ${decision}`} fill="none" stroke="currentColor" strokeWidth="2.400" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={SIGN[decision]} />
+    </svg>
+  );
+}
+export function Mark({ decision }: { decision: Decision }) {
+  return (
+    <span className="mark">
+      <Sign decision={decision} />
+      {WORD[decision]}
+    </span>
+  );
+}
+
+/** Three counts as one bar. The numbers are in the title and in the text beside it. */
+export function SplitBar({ of, max }: { of: Record<Decision, number>; max: number }) {
+  return (
+    <span className="split" title={DECISIONS.map((d) => `${WORD[d]} ${of[d]}`).join(", ")} aria-hidden="true">
+      {DECISIONS.map((d) => of[d] > 0 && <i key={d} className={d} style={{ width: `${(of[d] / Math.max(1, max)) * 100}%` }} />)}
+    </span>
+  );
+}
+
+export function Countdown({ until }: { until: number }) {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const left = Math.max(0, Math.round(until - now));
+  if (!left) return <span className="count bad">time is up</span>;
+  return (
+    <span className={left < 60 ? "count bad" : "count"}>
+      {left >= 3600 ? `${Math.floor(left / 3600)} h ${Math.floor((left % 3600) / 60)} min` : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`} left
+    </span>
+  );
+}
+
+export function Head({ title, children, end }: { title: string; children?: ReactNode; end?: ReactNode }) {
+  return (
+    <div className="head">
+      <div>
+        <h1>{title}</h1>
+        {children && <p>{children}</p>}
+      </div>
+      {end && <div className="row">{end}</div>}
+    </div>
+  );
+}
+
 const STATUS: Record<string, string> = {
-  allowed: "Allowed, no result yet", denied: "Denied", pending: "Waiting for a person", approved: "Approved, not used yet",
+  allowed: "Allowed, no result yet", denied: "Refused", pending: "Waiting for a person", approved: "Approved, not used yet",
   rejected: "Rejected by a person", expired: "Expired, not run", cancelled: "Withdrawn", executing: "Approved and started",
   completed: "Ran", failed: "Ran and failed",
 };
 export const statusText = (status: string): string => STATUS[status] ?? words(status);
-
-export function Mark({ decision }: { decision: Decision }) {
-  return (
-    <span className={`mark ${decision}`}>
-      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-        {decision === "allow" && <path d="M2 8.5 6.2 13 14 3.5" fill="none" stroke="currentColor" strokeWidth="2.6" />}
-        {decision === "require_approval" && <path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" fill="currentColor" />}
-        {decision === "deny" && <path d="M3 3l10 10M13 3 3 13" fill="none" stroke="currentColor" strokeWidth="2.6" />}
-      </svg>
-      {LABEL[decision]}
-    </span>
-  );
-}
-
-export function Stamp({ decision, by }: { decision: Decision; by: string }) {
-  return (
-    <span className={`stamp ${decision}`}>
-      {LABEL[decision]}
-      <small>{by}</small>
-    </span>
-  );
-}
 
 /** Loading, error and empty states in one place, so no page forgets one. */
 export function Load<T>({ from, empty, children }: { from: Loaded<T>; empty?: ReactNode; children: (data: T) => ReactNode }) {
@@ -68,7 +111,7 @@ export function Load<T>({ from, empty, children }: { from: Loaded<T>; empty?: Re
   );
 }
 
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -77,19 +120,103 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     return () => dialog?.close();
   }, []);
   return (
-    <dialog ref={ref} aria-labelledby={id} onCancel={onClose}>
-      <div className="body">
-        <h2 id={id}>{title}</h2>
+    <dialog ref={ref} className={wide ? "box wide" : "box"} aria-labelledby={id} onCancel={onClose}>
+      <h2 id={id}>{title}</h2>
+      {children}
+    </dialog>
+  );
+}
+
+/** A panel over the right edge. The page behind it stays where it was. */
+export function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  return (
+    <dialog ref={ref} className="drawer" aria-labelledby={id} onCancel={onClose} onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div>
+        <header>
+          <h2 id={id}>{title}</h2>
+          <button className="plain" onClick={onClose} aria-label="Close">
+            <Icon d="M6 6l12 12M18 6 6 18" />
+          </button>
+        </header>
         {children}
       </div>
     </dialog>
   );
 }
 
+/** Actions for one row, by click or by right click on the row. */
+export function RowMenu({ label, items }: { label: string; items: [string, () => void][] }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const row = root.current?.closest("tr");
+    const show = (e: Event) => {
+      e.preventDefault();
+      setOpen(true);
+    };
+    row?.addEventListener("contextmenu", show);
+    return () => row?.removeEventListener("contextmenu", show);
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const away = (e: Event) => !root.current?.contains(e.target as Node) && setOpen(false);
+    addEventListener("pointerdown", away);
+    return () => removeEventListener("pointerdown", away);
+  }, [open]);
+  const close = () => {
+    setOpen(false);
+    root.current?.querySelector("button")?.focus();
+  };
+  return (
+    <span
+      className="rowmenu"
+      ref={root}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (!open) return;
+        const all = [...(root.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+        const d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+        if (d) {
+          e.preventDefault();
+          all[(all.indexOf(document.activeElement as HTMLElement) + d + all.length) % all.length]?.focus();
+        } else if (e.key === "Escape") close();
+      }}
+    >
+      <button className="plain" aria-haspopup="menu" aria-expanded={open} aria-label={`More for ${label}`} onClick={() => setOpen(!open)}>
+        <Icon d="M5 12h.01M12 12h.01M19 12h.01" />
+      </button>
+      {open && (
+        <span className="menu" role="menu">
+          {items.map(([name, run]) => (
+            <button
+              key={name}
+              role="menuitem"
+              onClick={() => {
+                close();
+                run();
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function SignalTags({ signals }: { signals: Signals }) {
   const { label, sensitive, injection, obfuscation } = signals;
   const none = label === "public" && !sensitive.types.length && injection.level === "low" && !obfuscation.length;
-  if (none) return <span className="muted">none</span>;
+  if (none) return <span className="soft">none</span>;
   return (
     <span className="tags">
       {label !== "public" && <span className={label === "internal" ? "tag" : "tag warn"}>{label}</span>}
@@ -193,7 +320,7 @@ export function JsonView({ value, label }: { value: Json; label: string }) {
 }
 
 export function Findings({ items }: { items: Finding[] }) {
-  if (!items.length) return <span className="muted">No personal data or credentials were detected.</span>;
+  if (!items.length) return <span className="soft">No personal data or credentials were detected.</span>;
   return (
     <ul>
       {items.map((f) => (
@@ -207,12 +334,18 @@ export function Findings({ items }: { items: Finding[] }) {
   );
 }
 
+/** The gateway writes "signals.label label_at_least confidential (was public)". Say it in words. */
+const inWords = (text: string): string => {
+  const [field = "", op = "", ...rest] = text.split(" ");
+  if (!rest.length && !op) return { all: "all of these", any: "at least one of these", not: "not" }[field] ?? text;
+  return OPS[op] ? `${fieldLabel(field)} ${OPS[op]} ${rest.join(" ")}` : text;
+};
 function ConditionView({ node }: { node: Condition }) {
   const word = node.result === null ? "?" : node.result ? "yes" : "no";
   return (
     <div className="cond wrap">
       <b>{word}</b>
-      {node.text}
+      {inWords(node.text)}
       {node.children?.map((c, i) => <ConditionView key={i} node={c} />)}
     </div>
   );
@@ -243,110 +376,5 @@ export function Trace({ trace, winner }: { trace: TraceEntry[]; winner: string |
         </details>
       )}
     </div>
-  );
-}
-
-function mrz(action: ActionDetail): string {
-  const pad = (text: string, n: number) => text.toUpperCase().replace(/[^A-Z0-9]/g, "<").padEnd(n, "<").slice(0, n);
-  return `ACT<${pad(action.agent, 14)}<${pad(action.tool, 22)}<\n${action.action_hash.toUpperCase().slice(0, 40)}<<`;
-}
-
-/** One action as a declaration form. Used by approvals, activity and replay. */
-export function ActionForm({ action, children }: { action: ActionDetail; children?: ReactNode }) {
-  const seen = action.facts.session;
-  const exposed = seen.label !== "public" || seen.injection_level !== "low" || seen.sensitive_types.length > 0;
-  const targets = [...action.destinations.emails, ...action.destinations.domains.filter((d) => !action.destinations.emails.some((e) => e.endsWith(`@${d}`)))];
-  return (
-    <article className="sheet" aria-label={`${action.tool} by ${action.agent}`}>
-      <header>
-        <div>
-          <h2 className="wrap">{action.tool}</h2>
-          <span className="muted small">
-            {new Date(action.ts * 1000).toLocaleString()}, {statusText(action.status).toLowerCase()}
-          </span>
-        </div>
-        <Stamp decision={action.decision} by={decidedBy(action.layer, action.rule_id)} />
-      </header>
-      <dl className="fields">
-        <div className="field w3">
-          <dt>Agent</dt>
-          <dd>{action.agent}</dd>
-        </div>
-        <div className="field w3">
-          <dt>Session</dt>
-          <dd>{action.session}</dd>
-        </div>
-        <div className="field w6">
-          <dt>Going to</dt>
-          <dd>
-            {targets.length ? <strong>{targets.join(", ")}</strong> : <span className="muted">no outside party</span>}
-            {action.destinations.paths.map((p) => (
-              <div key={p}>
-                <code>{p}</code>
-              </div>
-            ))}
-          </dd>
-        </div>
-        <div className={`field w12 ${action.decision === "allow" ? "" : "alert"}`}>
-          <dt>Reason</dt>
-          <dd>{action.reason}</dd>
-        </div>
-        <div className="field w6">
-          <dt>Detected in the arguments</dt>
-          <dd className="stack" style={{ gap: 6 }}>
-            <SignalTags signals={action.signals} />
-            {action.findings.length > 0 && <Findings items={action.findings} />}
-          </dd>
-        </div>
-        <div className="field w6">
-          <dt>This agent&apos;s recent exposure</dt>
-          <dd>
-            {exposed ? (
-              <span className="tags">
-                {seen.label !== "public" && <span className="tag warn">read {seen.label} data</span>}
-                {seen.sensitive_types.map((t) => (
-                  <span className="tag warn" key={t}>
-                    handled {finding(t)}
-                  </span>
-                ))}
-                {seen.injection_level !== "low" && <span className="tag bad">read suspected injection</span>}
-              </span>
-            ) : (
-              <span className="muted">nothing sensitive</span>
-            )}
-          </dd>
-        </div>
-      </dl>
-      <div className="pad stack">
-        <div className="stack" style={{ gap: 6 }}>
-          <h3>Arguments, with sensitive values masked</h3>
-          <JsonView value={action.args} label="Arguments" />
-        </div>
-        {children}
-        <details>
-          <summary>Policy evaluation (version {action.policy_version})</summary>
-          <Trace trace={action.trace} winner={action.layer === "policy" ? action.rule_id : null} />
-        </details>
-        {action.result && (
-          <details>
-            <summary>
-              Tool output ({action.result.ok ? "succeeded" : "failed"}
-              {action.result.label !== "public" && `, ${action.result.label}`}
-              {action.result.injection.level !== "low" && `, injection risk ${action.result.injection.level}`})
-            </summary>
-            <JsonView value={action.result.excerpt + (action.result.truncated ? " [shortened]" : "")} label="Tool output" />
-          </details>
-        )}
-        {action.approval?.decided_by && (
-          <p className="notice">
-            {action.approval.status === "rejected" ? "Rejected" : "Approved"} by <strong>{action.approval.decided_by}</strong>
-            {action.approval.note && <>: {action.approval.note}</>}
-          </p>
-        )}
-      </div>
-      <div className="mrz" title={`Action hash ${action.action_hash}`} aria-hidden="true">
-        {mrz(action)}
-      </div>
-    </article>
   );
 }

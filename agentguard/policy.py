@@ -332,6 +332,29 @@ class Policy:
             return Condition(f"{shown} (cannot compare: {exc})", None)
 
 
+def rule_lines(source: str) -> list[tuple[int, int]] | None:
+    """First and last line (from 0) of every rule in a valid policy, or None when
+    the rules are not written one below the other and cannot be cut apart by line."""
+    root: Any = yaml.compose(source, Loader=_UniqueKeyLoader)
+    rules = next(value for key, value in root.value if key.value == "rules")
+    if rules.flow_style:
+        return None
+    text = source.splitlines()
+    out = []
+    for item in rules.value:
+        first, last = item.start_mark.line, item.end_mark.line
+        if last >= len(text) or not text[last][: item.end_mark.column].strip():
+            last -= 1
+        # The parser counts what follows a rule, blank lines and comments, to it.
+        while last > first and (not text[last].strip() or text[last].lstrip().startswith("#")):
+            last -= 1
+        # "- " stands before the mapping, on the same line in any usual layout.
+        if text[first].strip() == "-" or not text[first].lstrip().startswith("-"):
+            return None
+        out.append((first, last))
+    return out
+
+
 def _validate_condition(node: Any, variables: dict[str, Any], where: str, depth: int = 0) -> None:
     if depth > 8:
         raise PolicyError(f"{where}: conditions nested too deeply")

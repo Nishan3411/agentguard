@@ -42,6 +42,39 @@ jobs:
         working-directory: web
       - run: npx tsc --noEmit
         working-directory: web
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements-dev.txt
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      # A week of invented work, then every page and the main tasks in a browser.
+      - name: dashboard check
+        env: { AGENTGUARD_DATA_DIR: .agentguard-demo }
+        run: |
+          python -m demo.history | tee demo.txt
+          python -m agentguard serve &
+          curl --retry 60 --retry-connrefused --retry-delay 1 -sf http://127.0.0.1:7450/healthz
+          export ADMIN_PASSWORD=$(awk '$1 == "admin" { print $2 }' demo.txt)
+          export VIEWER_PASSWORD=$(awk '$1 == "viewer" { print $2 }' demo.txt)
+          npm --prefix web run check
+
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { NEXT_TELEMETRY_DISABLED: "1" }
+    defaults: { run: { working-directory: site } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "24", cache: npm, cache-dependency-path: "*/package-lock.json" }
+      # The site shares the policy engine with the dashboard.
+      - run: npm ci
+        working-directory: web
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run check
 
   image:
     runs-on: ubuntu-latest

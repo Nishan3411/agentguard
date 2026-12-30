@@ -165,6 +165,16 @@ Stored facts are masked, and a policy that matches on argument text could decide
 the *original* policy version on the stored facts first. If that does not reproduce the recorded decision, the step is marked as not
 comparable instead of being presented as a result. Nothing is executed.
 
+## Dashboard
+
+The dashboard is static files served by the gateway and uses the same API as everyone else. Four endpoints exist only for it
+([insight.py](../agentguard/api/insight.py)): totals over a period, the effective settings without secrets, a scan of pasted text, and a policy
+parsed into the form the builder draws.
+
+The builder shows which rule an action would take while you type, so it has a second copy of the rules engine in TypeScript
+([policy.ts](../web/src/lib/policy.ts)). It explains and never decides: every decision comes from the gateway.
+[test_web_policy.py](../tests/test_web_policy.py) runs both over the same random actions and fails if they differ.
+
 ## Alternatives considered
 
 - **Ask an LLM whether an action is safe.** It reads the same hostile text and can be persuaded by it. It could be a further signal later, not a decision.
